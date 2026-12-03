@@ -1,6 +1,6 @@
 {
   "name": "create-copilot-sdk-app",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "One command to start a local AI proof-of-concept (React + API) powered by your own GitHub Copilot subscription, using GitHub's official Copilot SDK.",
   "type": "module",
   "bin": {

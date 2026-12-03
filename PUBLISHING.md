@@ -6,9 +6,9 @@ This guide is just for you, the maintainer. It isn't part of the npm package.
 
 ```bash
 cd create-copilot-sdk-app
-npm pack           # creates create-copilot-sdk-app-1.0.0.tgz
+npm pack           # creates create-copilot-sdk-app-1.0.1.tgz
 cd ..
-npx --yes --package "$PWD/create-copilot-sdk-app/create-copilot-sdk-app-1.0.0.tgz" create-copilot-sdk-app test-poc
+npx --yes --package "$PWD/create-copilot-sdk-app/create-copilot-sdk-app-1.0.1.tgz" create-copilot-sdk-app test-poc
 ```
 
 Use the full path (`$PWD/...`): if your home folder has its own `node_modules`, npm resolves `./` from there instead.
@@ -42,7 +42,7 @@ The name `create-copilot-sdk-app` was free on 3 Dec 2026. If someone takes it fi
 ## 3. Release updates
 
 ```bash
-npm version patch   # 1.0.0 → 1.0.1  (use "minor" for new features)
+npm version patch   # 1.0.1 → 1.0.2  (use "minor" for new features)
 npm publish
 ```
 
