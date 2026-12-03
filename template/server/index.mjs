@@ -1,0 +1,156 @@
+// Local API server: your React app (or curl, Postman, another app) talks to Copilot through here.
+// Listens on 127.0.0.1 only, so nobody else on your network can use your Copilot account.
+
+import express from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { ask, closeChat, explainError, getAuthStatus, listModels, sendMessage, stopClient } from "./copilot.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+if (fs.existsSync(path.join(ROOT, ".env"))) process.loadEnvFile(path.join(ROOT, ".env"));
+
+const PORT = Number(process.env.API_PORT || 3001);
+const HOST = process.env.API_HOST || "127.0.0.1";
+
+const app = express();
+app.use(express.json({ limit: "2mb" }));
+
+// Let other local apps (any localhost port) call this API directly.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
+// ---- Status ------------------------------------------------------------------
+
+app.get("/api/health", async (_req, res) => {
+  try {
+    const auth = await getAuthStatus();
+    res.json({
+      ok: true,
+      signedIn: Boolean(auth.isAuthenticated),
+      user: auth.login || null,
+      authType: auth.authType || null,
+      message: auth.statusMessage || null,
+      defaultModel: process.env.DEFAULT_MODEL || null,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, signedIn: false, message: explainError(err).message });
+  }
+});
+
+app.get("/api/models", async (_req, res) => {
+  try {
+    res.json({ models: await listModels() });
+  } catch (err) {
+    const e = explainError(err);
+    res.status(e.status).json({ error: e.message });
+  }
+});
+
+// ---- Simple: one question in, one answer out (JSON) --------------------------
+// curl -X POST http://localhost:3001/api/ask -H "Content-Type: application/json" -d "{\"prompt\":\"Hi\"}"
+
+app.post("/api/ask", async (req, res) => {
+  const { prompt, model, system } = req.body || {};
+  if (!prompt || typeof prompt !== "string") return res.status(400).json({ error: "Send JSON like { \"prompt\": \"your question\" }" });
+
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
+
+  try {
+    const answer = await ask({ prompt, model, system, signal: controller.signal });
+    res.json({ answer });
+  } catch (err) {
+    if (err.aborted) return;
+    const e = explainError(err);
+    res.status(e.status).json({ error: e.message });
+  }
+});
+
+// ---- Chat with memory + streaming (Server-Sent Events) -----------------------
+// Body: { message, chatId?, model?, system? }
+// Events: chat {chatId} -> delta {text} ... -> done {chatId, text}  |  error {message}
+
+app.post("/api/chat", async (req, res) => {
+  const { message, chatId, model, system } = req.body || {};
+  if (!message || typeof message !== "string") return res.status(400).json({ error: "Send JSON like { \"message\": \"your question\" }" });
+
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  res.flushHeaders?.();
+  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
+  const ping = setInterval(() => res.write(": ping\n\n"), 15000);
+
+  try {
+    const result = await sendMessage({
+      message,
+      chatId,
+      model,
+      system,
+      signal: controller.signal,
+      onDelta: (text) => send("delta", { text }),
+    });
+    send("done", result);
+  } catch (err) {
+    if (!err.aborted) send("error", { message: explainError(err).message });
+  } finally {
+    clearInterval(ping);
+    res.end();
+  }
+});
+
+app.delete("/api/chat/:chatId", async (req, res) => {
+  res.json({ closed: await closeChat(req.params.chatId) });
+});
+
+app.use("/api", (_req, res) => res.status(404).json({ error: "Unknown API route" }));
+
+// ---- Serve the built React app (after `npm run build`) on the same port --------
+
+const DIST = path.join(ROOT, "dist");
+if (fs.existsSync(path.join(DIST, "index.html"))) {
+  app.use(express.static(DIST));
+  app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile(path.join(DIST, "index.html")));
+}
+
+// ---- Start -------------------------------------------------------------------
+
+const server = app.listen(PORT, HOST, () => {
+  console.log(`[api] Copilot API ready on http://localhost:${PORT}/api`);
+});
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`[api] Port ${PORT} is already in use. Close the other app or set API_PORT in .env`);
+  } else {
+    console.error("[api]", err);
+  }
+  process.exit(1);
+});
+
+async function shutdown() {
+  server.close();
+  await stopClient();
+  process.exit(0);
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

@@ -1,0 +1,22 @@
+# Copy this file to ".env" to change settings. Everything here is optional.
+
+# Port for the local Copilot API server (your React app calls it through /api)
+API_PORT=3001
+
+# Port for the React dev server (the page that opens in your browser)
+UI_PORT=5173
+
+# Model used when the UI or caller doesn't pick one.
+# Leave empty to use Copilot's default. See the model list in the UI,
+# or call GET http://localhost:3001/api/models
+DEFAULT_MODEL=
+
+# Extra instructions added to every conversation, e.g.
+# SYSTEM_PROMPT=You are a helpful assistant for our insurance claims POC. Answer briefly.
+SYSTEM_PROMPT=
+
+# Optional: sign in with a token instead of the browser login.
+# Must be a FINE-GRAINED personal access token (starts with github_pat_)
+# owned by your personal account, with the "Copilot Requests" permission.
+# Classic tokens (ghp_) are not supported.
+# COPILOT_GITHUB_TOKEN=github_pat_xxx

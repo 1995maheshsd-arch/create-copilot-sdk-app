@@ -1,0 +1,43 @@
+{
+  "name": "create-copilot-sdk-app",
+  "version": "1.0.0",
+  "description": "One command to start a local AI proof-of-concept (React + API) powered by your own GitHub Copilot subscription, using GitHub's official Copilot SDK.",
+  "type": "module",
+  "bin": {
+    "create-copilot-sdk-app": "index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "template"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "keywords": [
+    "create",
+    "scaffold",
+    "starter",
+    "template",
+    "github-copilot",
+    "copilot-sdk",
+    "github-copilot-sdk",
+    "copilot-api",
+    "ai",
+    "llm",
+    "poc",
+    "prototype",
+    "react",
+    "vite",
+    "chat"
+  ],
+  "author": "Mahesh SD",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/1995maheshsd-arch/create-copilot-sdk-app.git"
+  },
+  "homepage": "https://github.com/1995maheshsd-arch/create-copilot-sdk-app#readme",
+  "bugs": {
+    "url": "https://github.com/1995maheshsd-arch/create-copilot-sdk-app/issues"
+  }
+}

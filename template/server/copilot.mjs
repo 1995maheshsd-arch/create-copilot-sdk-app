@@ -1,0 +1,224 @@
+// Thin wrapper around the official GitHub Copilot SDK.
+// One Copilot runtime is shared by the whole server; each chat gets its own session.
+
+import { CopilotClient } from "@microsoft/copilot-sdk";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const SESSION_IDLE_MS = 30 * 60 * 1000; // drop chats unused for 30 minutes
+const TURN_TIMEOUT_MS = 5 * 60 * 1000; // give up on a single answer after 5 minutes
+
+// An empty folder for the runtime, so it never reads or indexes your project files.
+const WORKSPACE = path.join(os.tmpdir(), "copilot-poc-workspace");
+fs.mkdirSync(WORKSPACE, { recursive: true });
+
+let client;
+let starting;
+
+export async function getClient() {
+  if (client) return client;
+  if (!starting) {
+    starting = (async () => {
+      // "coding-agent" mode uses the developer's own Copilot sign-in (single user, local machine).
+      const c = new CopilotClient({ mode: "coding-agent", observability: { logLevel: "error" } });
+      await c.start();
+      client = c;
+      return c;
+    })().catch((err) => {
+      starting = undefined;
+      throw err;
+    });
+  }
+  return starting;
+}
+
+export async function stopClient() {
+  if (!client) return;
+  for (const id of [...chats.keys()]) await closeChat(id);
+  await client.stop().catch(() => {});
+  client = undefined;
+  starting = undefined;
+}
+
+export async function getAuthStatus() {
+  const c = await getClient();
+  return c.getAuthStatus();
+}
+
+export async function listModels() {
+  const c = await getClient();
+  const models = await c.listModels();
+  return models
+    .filter((m) => m.policy?.state !== "disabled")
+    .map((m) => ({
+      id: m.id,
+      name: m.name || m.id,
+      vision: Boolean(m.capabilities?.supports?.vision),
+      reasoning: Boolean(m.capabilities?.supports?.reasoningEffort),
+    }));
+}
+
+function sessionConfig({ model, system }) {
+  const extra = [process.env.SYSTEM_PROMPT, system].filter(Boolean).join("\n\n");
+  const chosenModel = model || process.env.DEFAULT_MODEL || undefined;
+  return {
+    ...(chosenModel ? { model: chosenModel } : {}),
+    clientName: "copilot-poc-starter",
+    workingDirectory: WORKSPACE,
+    events: { streaming: true },
+    // Plain question-and-answer only: no shell, no file edits, no web fetches.
+    tools: { availableTools: [] },
+    permissions: {
+      onRequest: () => ({
+        kind: "reject",
+        feedback: "Tools are turned off in this POC server. Answer from your own knowledge.",
+      }),
+    },
+    state: { enableCrossSessionStore: false },
+    git: { enableHostGitOperations: false },
+    ...(extra ? { systemMessage: { mode: "append", content: extra } } : {}),
+  };
+}
+
+// ---- Multi-turn chats -------------------------------------------------------
+
+/** @type {Map<string, { session: any, model?: string, busy: boolean, lastUsed: number }>} */
+const chats = new Map();
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, chat] of chats) {
+    if (!chat.busy && now - chat.lastUsed > SESSION_IDLE_MS) closeChat(id);
+  }
+}, 60 * 1000).unref();
+
+export async function closeChat(id) {
+  const chat = chats.get(id);
+  if (!chat) return false;
+  chats.delete(id);
+  await chat.session.disconnect().catch(() => {});
+  return true;
+}
+
+async function openChat({ chatId, model, system }) {
+  const existing = chatId && chats.get(chatId);
+  if (existing && (!model || model === existing.model)) return { id: chatId, chat: existing };
+  if (existing) await closeChat(chatId); // model changed: start fresh
+
+  const c = await getClient();
+  const session = await c.createSession(sessionConfig({ model, system }));
+  const id = chatId || randomUUID();
+  const chat = { session, model, busy: false, lastUsed: Date.now() };
+  chats.set(id, chat);
+  return { id, chat };
+}
+
+/**
+ * Send one message and stream the answer.
+ * @param {object} opts
+ * @param {string} opts.message
+ * @param {string} [opts.chatId]  reuse to keep conversation memory
+ * @param {string} [opts.model]
+ * @param {string} [opts.system]  extra instructions for a new chat
+ * @param {(text: string) => void} [opts.onDelta]
+ * @param {AbortSignal} [opts.signal]
+ * @param {boolean} [opts.keep=true] keep the chat open for follow-up messages
+ */
+export async function sendMessage({ message, chatId, model, system, onDelta, signal, keep = true }) {
+  const { id, chat } = await openChat({ chatId, model, system });
+  if (chat.busy) {
+    const err = new Error("This chat is still answering the previous message.");
+    err.status = 409;
+    throw err;
+  }
+  chat.busy = true;
+  chat.lastUsed = Date.now();
+  const { session } = chat;
+  const offs = [];
+  let finalText = "";
+  let streamed = "";
+
+  try {
+    const done = new Promise((resolve, reject) => {
+      offs.push(
+        session.on("assistant.message_delta", (e) => {
+          const t = e.data?.deltaContent || "";
+          if (!t) return;
+          streamed += t;
+          onDelta?.(t);
+        }),
+      );
+      offs.push(
+        session.on("assistant.message", (e) => {
+          const t = e.data?.content || "";
+          if (t) finalText = finalText ? `${finalText}\n\n${t}` : t;
+        }),
+      );
+      offs.push(
+        session.on("session.error", (e) => {
+          const err = new Error(e.data?.message || "Copilot returned an error.");
+          err.type = e.data?.errorType;
+          err.code = e.data?.errorCode;
+          reject(err);
+        }),
+      );
+      offs.push(session.on("session.idle", () => resolve()));
+    });
+
+    const timeout = new Promise((_, reject) => {
+      const t = setTimeout(() => reject(new Error("Copilot took too long to answer.")), TURN_TIMEOUT_MS);
+      t.unref();
+      offs.push(() => clearTimeout(t));
+    });
+
+    const aborted = new Promise((_, reject) => {
+      if (!signal) return;
+      const onAbort = () => {
+        session.abort().catch(() => {});
+        const err = new Error("Stopped.");
+        err.aborted = true;
+        reject(err);
+      };
+      if (signal.aborted) onAbort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      offs.push(() => signal.removeEventListener("abort", onAbort));
+    });
+
+    await session.send({ prompt: message });
+    await Promise.race([done, timeout, aborted]);
+    return { chatId: id, text: finalText || streamed };
+  } finally {
+    for (const off of offs) {
+      try {
+        off();
+      } catch {}
+    }
+    chat.busy = false;
+    chat.lastUsed = Date.now();
+    if (!keep) await closeChat(id);
+  }
+}
+
+/** One-shot question: opens a chat, gets the answer, closes the chat. */
+export async function ask({ prompt, model, system, signal }) {
+  const { text } = await sendMessage({ message: prompt, model, system, signal, keep: false });
+  return text;
+}
+
+/** Turn SDK / auth errors into something a developer can act on. */
+export function explainError(err) {
+  const msg = String(err?.message || err || "Unknown error");
+  const lower = msg.toLowerCase();
+  if (err?.type === "authentication" || lower.includes("authentication") || lower.includes("not authenticated") || lower.includes("no authentication")) {
+    return { status: 401, message: "Not signed in to GitHub Copilot. Stop the app and run the start script again, or run: npm run login" };
+  }
+  if (err?.type === "authorization" || err?.type === "policy") {
+    return { status: 403, message: `Copilot refused the request: ${msg}. Your account or organization may not allow this model or the Copilot CLI/SDK.` };
+  }
+  if (err?.type === "quota" || err?.type === "rate_limit") {
+    return { status: 429, message: `Copilot limit reached: ${msg}` };
+  }
+  return { status: err?.status || 500, message: msg };
+}
