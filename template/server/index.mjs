@@ -50,6 +50,7 @@ app.get("/api/health", async (req, res) => {
       : { ready: false, problem: "Not signed in to GitHub Copilot. Stop the app (Ctrl+C), run  npm run login, then start it again." };
     res.json({
       ok: true,
+      backend: "sdk",
       signedIn,
       ready: check.ready,
       problem: check.problem,
@@ -58,7 +59,7 @@ app.get("/api/health", async (req, res) => {
       defaultModel: process.env.DEFAULT_MODEL || null,
     });
   } catch (err) {
-    res.status(500).json({ ok: false, signedIn: false, ready: false, problem: explainError(err).message });
+    res.status(500).json({ ok: false, backend: "sdk", signedIn: false, ready: false, problem: explainError(err).message });
   }
 });
 

@@ -20,8 +20,8 @@ export default function App() {
   const listRef = useRef(null);
   const inputRef = useRef(null);
 
-  const refreshStatus = useCallback((refresh = false) => {
-    setChecking(true);
+  const refreshStatus = useCallback((refresh = false, silent = false) => {
+    if (!silent) setChecking(true);
     getStatus({ refresh })
       .then((s) => {
         setStatus(s);
@@ -39,6 +39,13 @@ export default function App() {
   }, []);
 
   useEffect(() => refreshStatus(), [refreshStatus]);
+
+  // While Copilot isn't ready (e.g. waiting for "Allow" in VS Code), check again every few seconds.
+  useEffect(() => {
+    if (!status || status.ready) return;
+    const t = setInterval(() => refreshStatus(false, true), 4000);
+    return () => clearInterval(t);
+  }, [status, refreshStatus]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
@@ -147,10 +154,17 @@ export default function App() {
 
 function StatusPill({ status }) {
   if (!status) return <span className="pill">Connecting...</span>;
+  const viaVSCode = status.backend === "vscode";
   if (!status.signedIn) return <span className="pill bad">Not signed in</span>;
-  if (!status.ready) return <span className="pill bad">Copilot unavailable</span>;
+  if (!status.ready) return <span className="pill bad">{viaVSCode ? "Approve in VS Code" : "Copilot unavailable"}</span>;
+  if (viaVSCode)
+    return (
+      <span className="pill good" title="Answers come from your Copilot in VS Code (Copilot POC Bridge)">
+        VS Code Copilot
+      </span>
+    );
   return (
-    <span className="pill good" title={status.authType ? `Auth: ${status.authType}` : undefined}>
+    <span className="pill good" title={status.authType ? `Copilot CLI · auth: ${status.authType}` : "Copilot CLI"}>
       {status.user ? `@${status.user}` : "Signed in"}
     </span>
   );

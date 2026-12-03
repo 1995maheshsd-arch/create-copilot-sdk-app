@@ -10,12 +10,15 @@
   "scripts": {
     "dev": "node scripts/launch.mjs",
     "start": "node scripts/launch.mjs",
+    "vscode": "node scripts/launch.mjs --vscode",
+    "cli": "node scripts/launch.mjs --cli",
     "login": "npx -y @github/copilot@latest login",
     "check": "node scripts/check-auth.mjs",
     "server": "node --watch server/index.mjs",
     "ui": "vite",
     "build": "vite build",
-    "serve": "node server/index.mjs"
+    "serve": "node server/index.mjs",
+    "install-bridge": "code --install-extension vscode-bridge/copilot-poc-bridge.vsix --force"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "^2.0.6",

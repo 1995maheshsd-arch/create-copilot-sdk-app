@@ -1,5 +1,12 @@
 # Copy this file to ".env" to change settings. Everything here is optional.
 
+# How to reach Copilot:
+#   auto   = Copilot CLI if your account allows it, otherwise offer VS Code mode (default)
+#   cli    = always Copilot CLI (official Copilot SDK)
+#   vscode = Copilot from VS Code via the Copilot POC Bridge extension
+#            (use this when your company has turned off Copilot CLI)
+COPILOT_MODE=auto
+
 # Port for the local Copilot API server (your React app calls it through /api)
 API_PORT=3001
 

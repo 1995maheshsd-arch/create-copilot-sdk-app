@@ -1,0 +1,77 @@
+{
+  "name": "copilot-poc-bridge",
+  "displayName": "Copilot POC Bridge",
+  "description": "Serves your VS Code Copilot models on a local API (127.0.0.1) for apps made with create-copilot-sdk-app. Uses VS Code's official Language Model API.",
+  "version": "1.1.0",
+  "publisher": "maheshsd",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/1995maheshsd-arch/create-copilot-sdk-app.git"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "copilotPocBridge.allow",
+        "title": "Allow Copilot access",
+        "category": "Copilot POC Bridge"
+      },
+      {
+        "command": "copilotPocBridge.start",
+        "title": "Start API",
+        "category": "Copilot POC Bridge"
+      },
+      {
+        "command": "copilotPocBridge.stop",
+        "title": "Stop API",
+        "category": "Copilot POC Bridge"
+      },
+      {
+        "command": "copilotPocBridge.showLog",
+        "title": "Show log",
+        "category": "Copilot POC Bridge"
+      }
+    ],
+    "configuration": {
+      "title": "Copilot POC Bridge",
+      "properties": {
+        "copilotPocBridge.autoStart": {
+          "type": "string",
+          "enum": [
+            "pocProjects",
+            "always",
+            "never"
+          ],
+          "default": "pocProjects",
+          "description": "Start the local API automatically: only in folders made by create-copilot-sdk-app, in every window, or never (use the Start API command)."
+        },
+        "copilotPocBridge.port": {
+          "type": "number",
+          "default": 3001,
+          "description": "Port for the local API. API_PORT in the project's .env file takes priority."
+        },
+        "copilotPocBridge.defaultModel": {
+          "type": "string",
+          "default": "",
+          "description": "Model id or family to use when the app doesn't pick one. DEFAULT_MODEL in .env takes priority."
+        },
+        "copilotPocBridge.systemPrompt": {
+          "type": "string",
+          "default": "",
+          "description": "Instructions added to every conversation. SYSTEM_PROMPT in .env takes priority."
+        }
+      }
+    }
+  }
+}

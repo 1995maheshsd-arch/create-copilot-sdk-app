@@ -64,6 +64,14 @@ Then test (step 1), bump the version and publish.
 
 **Why the underscores?** npm drops `.gitignore` and lockfiles from published packages. The template stores them as `_gitignore`, `_env.example` and `_package-lock.json`, and `index.mjs` renames them when it creates a project.
 
+## Changing the VS Code bridge
+
+After you edit anything in `template/vscode-bridge/`:
+
+1. Bump `version` in `template/vscode-bridge/package.json`. The launcher reinstalls the extension when the version changes.
+2. Rebuild the extension package: `npm run build:bridge`.
+3. Commit the new `copilot-poc-bridge.vsix` together with your code changes.
+
 ## Company-only alternative
 
 If you'd rather not publish publicly, use a scope and your company's registry, for example GitHub Packages:

@@ -115,6 +115,7 @@ Copy `.env.example` to `.env` and edit it:
 
 | Setting | Default | Purpose |
 |---|---|---|
+| `COPILOT_MODE` | `auto` | `auto`, `cli` or `vscode` (see "Two ways to reach Copilot") |
 | `API_PORT` | `3001` | Port for the Copilot API |
 | `UI_PORT` | `5173` | Port for the React app |
 | `DEFAULT_MODEL` | Copilot's default | Model used when none is picked |
@@ -128,7 +129,9 @@ Restart the app after you change `.env`.
 ## Useful commands
 
 ```bash
-npm run dev      # same as the start scripts
+npm run dev      # same as the start scripts (picks CLI or VS Code mode)
+npm run vscode   # always use VS Code mode
+npm run cli      # always use CLI mode
 npm run check    # does Copilot accept my sign-in?
 npm run login    # sign in again, or switch GitHub account
 npm run build    # build the React app into dist/
@@ -137,12 +140,34 @@ npm run serve    # serve the built app + API together on http://localhost:3001
 
 ---
 
+## Two ways to reach Copilot
+
+`npm run dev` picks one for you (`COPILOT_MODE=auto`):
+
+| Mode | How it works | Use it when |
+|---|---|---|
+| **CLI mode** | The local API uses GitHub's official Copilot SDK, which runs on the Copilot CLI engine. | Personal Copilot (Free, Pro, Pro+), or your company allows **Copilot CLI**. |
+| **VS Code mode** | A small VS Code extension, the **Copilot POC Bridge**, serves the same local API with the Copilot models you already have in VS Code. It uses VS Code's official Language Model API. | Your company has turned **Copilot CLI** off but Copilot in VS Code works. |
+
+Both modes serve the same API on `http://localhost:3001/api`, so your React code doesn't change.
+
+**VS Code mode, step by step.** `npm run dev` does steps 1 and 2 for you:
+
+1. Installs the bridge extension from `vscode-bridge/copilot-poc-bridge.vsix`.
+2. Opens this folder in VS Code. The bridge starts automatically.
+3. **One time only:** click **Copilot POC: Allow** in VS Code's status bar (bottom right), then click **Allow**.
+4. Keep VS Code open while you use the app.
+
+To choose a mode yourself, run `npm run vscode` or `npm run cli`, or set `COPILOT_MODE` in `.env`.
+
+---
+
 ## Does my company allow this?
 
-This project uses GitHub's official Copilot SDK. The SDK runs on the same engine as **Copilot CLI**, so it follows your Copilot plan and your company's rules:
-
-- **Personal Copilot plan (Free, Pro, Pro+):** works out of the box.
-- **Copilot Business or Enterprise (seat from your employer):** your admins decide whether **Copilot CLI** is allowed. If it's turned off, sign-in or requests will fail. That's expected. Ask your admin, and don't try to get around it.
+- **Personal Copilot plan (Free, Pro, Pro+):** works out of the box in CLI mode.
+- **Copilot Business or Enterprise (seat from your employer):** your admins decide what's allowed.
+  - **Copilot CLI turned off?** Use VS Code mode. It follows your company's Copilot-in-VS-Code settings: the same models, quota and policies.
+  - Some companies only allow approved VS Code extensions. If the bridge can't be installed, ask your admin.
 - **Company AI policy:** check what data you're allowed to send to Copilot before you paste customer data, source code or secrets into a POC.
 
 This is a tool for prototypes. A production app needs proper API access that your company has approved.
@@ -154,8 +179,21 @@ This is a tool for prototypes. A production app needs proper API access that you
 **"Not signed in to GitHub Copilot"**
 Run `npm run login` in the project folder, or double-click the start script again.
 
+**VS Code mode: "Approve in VS Code"**
+In VS Code, click **Copilot POC: Allow** in the status bar, then click **Allow**. The page updates by itself. You can also run **Copilot POC Bridge: Allow Copilot access** from the Command Palette.
+
+**VS Code mode: "'code' command not found"**
+On macOS, open VS Code's Command Palette and run **Shell Command: Install 'code' command in PATH**. Or install `vscode-bridge/copilot-poc-bridge.vsix` by hand (Extensions view > **...** > **Install from VSIX**), open this folder in VS Code, and run `npm run dev` again.
+
+**VS Code mode: status bar says "port busy"**
+Something else is using port 3001, maybe CLI mode running in another window. Close it, or change `API_PORT` in `.env`.
+
 **"Copilot isn't available yet" or "403: not authorized to use this Copilot feature"**
-You're probably signed in through the GitHub CLI (`gh`). Copilot often rejects that login. Run `npm run login` to sign in to Copilot directly, then start the app again. Also check that **Copilot CLI** shows as *Enabled* at https://github.com/settings/copilot. `npm run check` tells you whether Copilot accepts your sign-in.
+In CLI mode, this usually means one of two things:
+- **You're signed in through the GitHub CLI (`gh`).** Copilot often rejects that login. Run `npm run login`, then start again.
+- **Your company has turned off Copilot CLI.** Use VS Code mode instead: `npm run vscode`.
+
+`npm run check` tells you whether Copilot CLI accepts your sign-in.
 
 **Token sign-in.** If your company blocks the browser sign-in, use a token instead. Create a **fine-grained** personal access token on your personal account with the **Copilot Requests** permission, then put it in `.env` as `COPILOT_GITHUB_TOKEN=github_pat_...`. Classic tokens (`ghp_...`) are not supported.
 
@@ -182,18 +220,19 @@ Right-click `Start-Mac.command` → **Open** → **Open**. You only need to do t
 
 ```
 React app (localhost:5173)
-   │  fetch("/api/...")        ← Vite forwards /api to the local server
+   │  fetch("/api/...")        ← Vite forwards /api to the local API
    ▼
-Local API (localhost:3001)     ← server/index.mjs, Express
-   │  @microsoft/copilot-sdk   ← bundles the Copilot runtime, no separate install
-   ▼
-Your GitHub Copilot sign-in → GitHub Copilot service → the AI model
+Local API (localhost:3001)
+   ├─ CLI mode:     server/index.mjs ─▶ @microsoft/copilot-sdk ─▶ Copilot CLI sign-in
+   └─ VS Code mode: Copilot POC Bridge (inside VS Code) ─▶ vscode.lm ─▶ your VS Code Copilot
+                                   ▼
+                          GitHub Copilot ─▶ the AI model
 ```
 
 **Safety defaults:**
 
 - The API only listens on `127.0.0.1`, so other people on your network can't use your Copilot account.
-- Copilot's tools are switched off. It only answers questions. It can't run commands, edit files or read your project.
+- Copilot's tools are switched off in both modes. It only answers questions. It can't run commands, edit files or read your project.
 - Conversations live in memory and are cleared after 30 minutes of inactivity or when the server stops.
 
 **Data policy:** don't paste customer data, secrets or anything your company's AI policy doesn't allow.
@@ -206,7 +245,8 @@ Your GitHub Copilot sign-in → GitHub Copilot service → the AI model
 Start-Windows.bat / Start-Mac.command / start.sh   one-click launchers
 scripts/launch.mjs     checks Node → signs in → starts API + React → opens browser
 scripts/check-auth.mjs sign-in check (npm run check)
-server/index.mjs       REST + streaming API
+vscode-bridge/         VS Code mode: the Copilot POC Bridge extension (.vsix + source)
+server/index.mjs       REST + streaming API (CLI mode)
 server/copilot.mjs     Copilot SDK wrapper (sessions, streaming, errors)
 client/src/copilot.js  askCopilot(), streamChat(), useCopilotChat()
 client/src/App.jsx     the example chat UI. Copy it for your POC.

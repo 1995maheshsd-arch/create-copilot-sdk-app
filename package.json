@@ -1,6 +1,6 @@
 {
   "name": "create-copilot-sdk-app",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "One command to start a local AI proof-of-concept (React + API) powered by your own GitHub Copilot subscription, using GitHub's official Copilot SDK.",
   "type": "module",
   "bin": {
@@ -10,6 +10,9 @@
     "index.mjs",
     "template"
   ],
+  "scripts": {
+    "build:bridge": "cd template/vscode-bridge && npx -y @vscode/vsce@4 package --out copilot-poc-bridge.vsix"
+  },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   },

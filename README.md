@@ -40,6 +40,7 @@ curl -X POST http://localhost:3001/api/ask \
 
 - Node.js 22 LTS or newer (20.19+ also works)
 - A GitHub account with Copilot. The Free plan works.
+- For VS Code mode: VS Code with GitHub Copilot signed in.
 
 ## Options
 
@@ -51,29 +52,37 @@ npx create-copilot-sdk-app my-poc                         # same thing with npx
 
 When you use `npm create`, put options after `--`.
 
+## Works even when Copilot CLI is turned off
+
+It reaches Copilot in one of two ways and picks for you:
+
+- **CLI mode** uses GitHub's official [Copilot SDK](https://www.npmjs.com/package/@microsoft/copilot-sdk). Best for personal Copilot plans (Free works) and for companies that allow Copilot CLI.
+- **VS Code mode** uses the included **Copilot POC Bridge** extension, which serves the same local API with the Copilot models you already have in VS Code. It uses VS Code's official [Language Model API](https://code.visualstudio.com/api/extension-guides/ai/language-model). Use it when your company has turned off Copilot CLI but Copilot works in VS Code. You click **Allow** once, and VS Code stays open while you work.
+
+Your React code is identical in both modes.
+
 ## Does my company allow this?
 
-It depends on how you get Copilot:
-
 - **Personal plan (Free, Pro, Pro+):** works out of the box.
-- **Copilot Business or Enterprise (seat from your employer):** the Copilot SDK runs on the same engine as **Copilot CLI**, and your admins decide whether Copilot CLI is allowed. If it's turned off, this won't work. That's intended, so ask your admin rather than trying to get around it.
+- **Copilot Business or Enterprise:** each mode follows your company's settings. CLI mode follows the Copilot CLI policy; VS Code mode follows the Copilot-in-VS-Code policies (models, quota). Some companies only allow approved VS Code extensions.
 - **Your company's AI policy** still decides what data you may send to Copilot.
 
-Every prompt uses **your own** Copilot premium-request quota.
+Every prompt uses **your own** Copilot quota.
 
 ## Safety defaults
 
 - The API listens on `127.0.0.1` only, so nobody else on your network can use your Copilot account.
 - Copilot's tools are off. It answers questions but can't run commands, edit files or read your project.
-- It uses GitHub's official SDK, not a reverse-engineered proxy.
+- It uses only official APIs (the Copilot SDK, or VS Code's Language Model API), never a reverse-engineered proxy.
 
 ## How it works
 
 ```
-React app ──/api──▶ local Express server ──▶ @microsoft/copilot-sdk ──▶ your Copilot sign-in ──▶ GitHub Copilot
+CLI mode:     React app ──/api──▶ local Express server ──▶ @microsoft/copilot-sdk ──▶ GitHub Copilot
+VS Code mode: React app ──/api──▶ Copilot POC Bridge (in VS Code) ──▶ vscode.lm ──▶ GitHub Copilot
 ```
 
-Sign-in uses GitHub's device login (`copilot login`). You can also use a fine-grained token with the "Copilot Requests" permission, set as `COPILOT_GITHUB_TOKEN` in `.env`.
+CLI mode signs in with GitHub's device login (`copilot login`). You can also use a fine-grained token with the "Copilot Requests" permission, set as `COPILOT_GITHUB_TOKEN` in `.env`.
 
 ## For prototypes only
 
