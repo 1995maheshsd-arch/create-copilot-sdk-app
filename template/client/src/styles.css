@@ -42,7 +42,7 @@
 html, body, #root { height: 100%; margin: 0; }
 button, select, textarea { font: inherit; color: inherit; }
 
-.app { display: flex; flex-direction: column; height: 100%; max-width: 900px; margin: 0 auto; }
+.app { display: flex; flex-direction: column; height: 100%; max-width: 900px; margin: 0 auto; position: relative; }
 
 .topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -107,8 +107,45 @@ select:disabled, button:disabled { opacity: 0.5; cursor: not-allowed; }
 @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
 
 .composer {
-  display: flex; gap: 10px; align-items: flex-end; padding: 14px 20px 20px;
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 20px;
   border-top: 1px solid var(--border); background: var(--bg);
+}
+.composer-row { display: flex; gap: 10px; align-items: flex-end; }
+.attach {
+  width: 46px; height: 46px; flex-shrink: 0; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--panel); font-size: 24px; line-height: 1; cursor: pointer; color: var(--muted);
+}
+.attach:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+
+/* attachments waiting to be sent */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: flex; align-items: center; gap: 8px; max-width: 280px; padding: 6px 8px 6px 6px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--muted);
+}
+.chip img { width: 36px; height: 36px; object-fit: cover; border-radius: 6px; }
+.chip svg { margin: 0 4px; flex-shrink: 0; }
+.chip-text { display: flex; flex-direction: column; min-width: 0; }
+.chip-name { color: var(--text); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip-meta { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip.error { border-color: var(--bad); }
+.chip.error .chip-meta { color: var(--bad); white-space: normal; }
+.chip.reading .chip-meta { font-style: italic; }
+.chip button { border: none; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: var(--muted); padding: 0 2px; }
+.chip button:hover { color: var(--text); }
+
+/* attachments inside sent messages */
+.msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.msg-images img { max-width: 220px; max-height: 180px; border-radius: 10px; display: block; }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.msg-file { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 4px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.16); }
+.msg.bot .msg-file { background: var(--code-bg); }
+
+/* drag & drop overlay */
+.dropzone {
+  position: absolute; inset: 8px; z-index: 10; display: flex; align-items: center; justify-content: center;
+  border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--bg) 88%, transparent);
+  font-weight: 600; color: var(--accent); pointer-events: none;
 }
 .composer textarea {
   flex: 1; resize: none; min-height: 46px; max-height: 200px; field-sizing: content;

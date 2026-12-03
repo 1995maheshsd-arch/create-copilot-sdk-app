@@ -23,7 +23,7 @@ const PORT = Number(process.env.API_PORT || 3001);
 const HOST = process.env.API_HOST || "127.0.0.1";
 
 const app = express();
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "25mb" })); // room for image attachments
 
 // Let other local apps (any localhost port) call this API directly.
 app.use((req, res, next) => {
@@ -76,8 +76,10 @@ app.get("/api/models", async (_req, res) => {
 // curl -X POST http://localhost:3001/api/ask -H "Content-Type: application/json" -d "{\"prompt\":\"Hi\"}"
 
 app.post("/api/ask", async (req, res) => {
-  const { prompt, model, system } = req.body || {};
-  if (!prompt || typeof prompt !== "string") return res.status(400).json({ error: "Send JSON like { \"prompt\": \"your question\" }" });
+  const { prompt, attachments, model, system } = req.body || {};
+  const hasFiles = Array.isArray(attachments) && attachments.length > 0;
+  if ((!prompt || typeof prompt !== "string") && !hasFiles)
+    return res.status(400).json({ error: "Send JSON like { \"prompt\": \"your question\", \"attachments\": [] }" });
 
   const controller = new AbortController();
   res.on("close", () => {
@@ -85,7 +87,7 @@ app.post("/api/ask", async (req, res) => {
   });
 
   try {
-    const answer = await ask({ prompt, model, system, signal: controller.signal });
+    const answer = await ask({ prompt, attachments, model, system, signal: controller.signal });
     res.json({ answer });
   } catch (err) {
     if (err.aborted) return;
@@ -95,12 +97,14 @@ app.post("/api/ask", async (req, res) => {
 });
 
 // ---- Chat with memory + streaming (Server-Sent Events) -----------------------
-// Body: { message, chatId?, model?, system? }
+// Body: { message, attachments?, chatId?, model?, system? }
 // Events: chat {chatId} -> delta {text} ... -> done {chatId, text}  |  error {message}
 
 app.post("/api/chat", async (req, res) => {
-  const { message, chatId, model, system } = req.body || {};
-  if (!message || typeof message !== "string") return res.status(400).json({ error: "Send JSON like { \"message\": \"your question\" }" });
+  const { message, attachments, chatId, model, system } = req.body || {};
+  const hasFiles = Array.isArray(attachments) && attachments.length > 0;
+  if ((!message || typeof message !== "string") && !hasFiles)
+    return res.status(400).json({ error: "Send JSON like { \"message\": \"your question\", \"attachments\": [] }" });
 
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -120,6 +124,7 @@ app.post("/api/chat", async (req, res) => {
   try {
     const result = await sendMessage({
       message,
+      attachments,
       chatId,
       model,
       system,
@@ -140,6 +145,13 @@ app.delete("/api/chat/:chatId", async (req, res) => {
 });
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Unknown API route" }));
+
+// Readable JSON errors for oversized or malformed request bodies.
+app.use((err, _req, res, next) => {
+  if (err?.type === "entity.too.large") return res.status(413).json({ error: "Request too large (max 25 MB). Attach fewer or smaller files." });
+  if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Request body must be JSON." });
+  next(err);
+});
 
 // ---- Serve the built React app (after `npm run build`) on the same port --------
 

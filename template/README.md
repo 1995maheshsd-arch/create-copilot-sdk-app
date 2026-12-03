@@ -4,7 +4,7 @@ A local setup for building AI proof-of-concepts on top of **your own GitHub Copi
 
 You get:
 
-- **A React chat app** that streams answers, lets you pick a model and remembers the conversation.
+- **A React chat app** that streams answers, lets you pick a model, remembers the conversation and accepts images, PDF, Word and text files.
 - **A local Copilot API** (`http://localhost:3001/api`) that any app on your machine can call.
 - **Ready-made helpers** (`askCopilot`, `useCopilotChat`) to drop Copilot into your own POC screens.
 
@@ -57,6 +57,24 @@ const summary = await askCopilot(`Summarise this customer complaint in 2 lines:\
 
 Optional settings: `askCopilot(prompt, { model: "gpt-5", system: "Reply in JSON only" })`.
 
+### Attach images and files
+
+The chat accepts **images** (PNG, JPEG, WebP, GIF), **PDF**, **Word (.docx)** and **text files** (txt, md, csv, json, code). Use the **+** button, paste them, or drag them onto the page.
+
+In your own code, pass `File` objects straight from an `<input type="file">`:
+
+```jsx
+import { askCopilot } from "./copilot";
+
+const answer = await askCopilot("Extract the invoice number and total", { files: input.files });
+```
+
+How files are handled:
+
+- **Images** go to the model as images. Pick a model that can read images. Images larger than 2048 px are resized first.
+- **PDF and Word files** are turned into text in the browser. Scanned PDFs have no text, so attach screenshots of their pages instead.
+- **Limits:** 10 files per message, 5 MB per image, about 120,000 characters per document.
+
 ### 2. Full chat with streaming and memory
 
 ```jsx
@@ -97,12 +115,27 @@ curl -N -X POST http://localhost:3001/api/chat \
 
 To continue the same conversation, send `"chatId"` back with your next message.
 
+**With attachments.** Add an `attachments` array to `/api/ask` or `/api/chat`:
+
+```json
+{
+  "prompt": "What's in this picture, and what do the notes say?",
+  "attachments": [
+    { "name": "photo.png", "mimeType": "image/png", "data": "<base64>" },
+    { "name": "notes.txt", "mimeType": "text/plain", "data": "<base64>" },
+    { "name": "report.pdf", "text": "<text you extracted from the PDF>" }
+  ]
+}
+```
+
+Images and text files can be sent as base64 `data`. Other documents, such as PDF and Word, must be sent as `text`.
+
 | Endpoint | What it does |
 |---|---|
 | `GET /api/health` | Server status and the signed-in GitHub user |
 | `GET /api/models` | Models your Copilot plan can use |
-| `POST /api/ask` | `{ prompt, model?, system? }` → `{ answer }` |
-| `POST /api/chat` | `{ message, chatId?, model?, system? }` → streamed answer |
+| `POST /api/ask` | `{ prompt, attachments?, model?, system? }` → `{ answer }` |
+| `POST /api/chat` | `{ message, attachments?, chatId?, model?, system? }` → streamed answer |
 | `DELETE /api/chat/:chatId` | Ends a conversation |
 
 Other apps running on `localhost` (any port) can call the API directly. CORS is already allowed for them.
@@ -249,6 +282,7 @@ vscode-bridge/         VS Code mode: the Copilot POC Bridge extension (.vsix + s
 server/index.mjs       REST + streaming API (CLI mode)
 server/copilot.mjs     Copilot SDK wrapper (sessions, streaming, errors)
 client/src/copilot.js  askCopilot(), streamChat(), useCopilotChat()
+client/src/attachments.js  reads images, PDF, Word and text files for sending
 client/src/App.jsx     the example chat UI. Copy it for your POC.
 .env.example           optional settings
 ```

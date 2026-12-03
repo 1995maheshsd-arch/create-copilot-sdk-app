@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { getModels, getStatus, useCopilotChat } from "./copilot";
+import { ACCEPT, formatSize, getModels, getStatus, prepareFile, useCopilotChat } from "./copilot";
 
 const EXAMPLES = [
   "Explain what a REST API is in three bullet points",
@@ -15,10 +15,14 @@ export default function App() {
   const [model, setModel] = useState("");
   const [input, setInput] = useState("");
   const [checking, setChecking] = useState(false);
+  const [pending, setPending] = useState([]); // files being attached: { id, name, size, status, att?, error? }
+  const [dragging, setDragging] = useState(false);
   const { messages, busy, send, stop, reset } = useCopilotChat({ model: model || undefined });
   const ready = Boolean(status?.ready);
   const listRef = useRef(null);
   const inputRef = useRef(null);
+  const fileRef = useRef(null);
+  const dragDepth = useRef(0);
 
   const refreshStatus = useCallback((refresh = false, silent = false) => {
     if (!silent) setChecking(true);
@@ -51,10 +55,54 @@ export default function App() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  // ---- attachments -------------------------------------------------------------
+
+  const addFiles = useCallback((fileList) => {
+    for (const file of Array.from(fileList || [])) {
+      const id = crypto.randomUUID();
+      setPending((p) => [...p, { id, name: file.name || "pasted image", size: file.size, status: "reading" }]);
+      prepareFile(file)
+        .then((att) => setPending((p) => p.map((x) => (x.id === id ? { ...x, status: "ready", att } : x))))
+        .catch((err) => setPending((p) => p.map((x) => (x.id === id ? { ...x, status: "error", error: err.message } : x))));
+    }
+  }, []);
+
+  const removePending = (id) =>
+    setPending((p) => {
+      const gone = p.find((x) => x.id === id);
+      if (gone?.att?.previewUrl) URL.revokeObjectURL(gone.att.previewUrl);
+      return p.filter((x) => x.id !== id);
+    });
+
+  const readyFiles = pending.filter((p) => p.status === "ready").map((p) => p.att);
+  const stillReading = pending.some((p) => p.status === "reading");
+
+  const onDragEnter = (e) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+  const onDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDragging(false);
+  };
+  const onDrop = (e) => {
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    if (ready) addFiles(e.dataTransfer.files);
+  };
+
+  // ---- sending -----------------------------------------------------------------------
+
+  const canSend = ready && !busy && !stillReading && (input.trim() || readyFiles.length > 0);
+
   const submit = (text = input) => {
-    if (!text.trim() || busy) return;
-    send(text);
+    if (busy || stillReading || (!text.trim() && !readyFiles.length)) return;
+    send(text, readyFiles);
     setInput("");
+    setPending([]); // previews stay alive: the sent message still shows them
     inputRef.current?.focus();
   };
 
@@ -65,13 +113,26 @@ export default function App() {
     }
   };
 
+  const onPaste = (e) => {
+    if (e.clipboardData?.files?.length) {
+      e.preventDefault();
+      addFiles(e.clipboardData.files);
+    }
+  };
+
   const changeModel = (value) => {
     setModel(value);
     reset();
   };
 
   return (
-    <div className="app">
+    <div className="app" onDragEnter={onDragEnter} onDragOver={(e) => e.preventDefault()} onDragLeave={onDragLeave} onDrop={onDrop}>
+      {dragging && (
+        <div className="dropzone" aria-hidden="true">
+          <div>Drop images, PDFs, Word or text files to attach</div>
+        </div>
+      )}
+
       <header className="topbar">
         <div className="brand">
           <span className="logo" aria-hidden="true" />
@@ -118,8 +179,10 @@ export default function App() {
               ))}
             </div>
             <p className="hint">
+              Attach images, PDFs, Word or text files with <strong>+</strong>, by pasting, or by dropping them here.
+              <br />
               Building your own UI? <code>import {"{ askCopilot }"} from "./copilot"</code> and call{" "}
-              <code>await askCopilot("your prompt")</code>.
+              <code>await askCopilot("your prompt", {"{ files }"})</code>.
             </p>
           </div>
         ) : (
@@ -128,25 +191,55 @@ export default function App() {
       </main>
 
       <footer className="composer">
-        <textarea
-          ref={inputRef}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={ready ? "Message Copilot  (Enter to send, Shift+Enter for a new line)" : "Waiting for Copilot..."}
-          rows={1}
-          disabled={!ready}
-          autoFocus
-        />
-        {busy ? (
-          <button className="primary" onClick={stop}>
-            Stop
-          </button>
-        ) : (
-          <button className="primary" onClick={() => submit()} disabled={!input.trim() || !ready}>
-            Send
-          </button>
+        {pending.length > 0 && (
+          <div className="chips">
+            {pending.map((p) => (
+              <AttachmentChip key={p.id} item={p} onRemove={() => removePending(p.id)} />
+            ))}
+          </div>
         )}
+        <div className="composer-row">
+          <button
+            className="attach"
+            onClick={() => fileRef.current?.click()}
+            disabled={!ready}
+            title="Attach images, PDF, Word or text files"
+            aria-label="Attach files"
+          >
+            +
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            accept={ACCEPT}
+            hidden
+            onChange={(e) => {
+              addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <textarea
+            ref={inputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            placeholder={ready ? "Message Copilot  (Enter to send, Shift+Enter for a new line)" : "Waiting for Copilot..."}
+            rows={1}
+            disabled={!ready}
+            autoFocus
+          />
+          {busy ? (
+            <button className="primary" onClick={stop}>
+              Stop
+            </button>
+          ) : (
+            <button className="primary" onClick={() => submit()} disabled={!canSend}>
+              Send
+            </button>
+          )}
+        </div>
       </footer>
     </div>
   );
@@ -170,13 +263,58 @@ function StatusPill({ status }) {
   );
 }
 
+function FileIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+    </svg>
+  );
+}
+
+function AttachmentChip({ item, onRemove }) {
+  const { status, att, name, size, error } = item;
+  return (
+    <div className={`chip ${status}`} title={error || att?.note || name}>
+      {att?.kind === "image" ? <img src={att.previewUrl} alt="" /> : <FileIcon />}
+      <div className="chip-text">
+        <span className="chip-name">{name}</span>
+        <span className="chip-meta">
+          {status === "reading" ? "Reading..." : status === "error" ? error : `${formatSize(size)}${att?.note ? ` · ${att.note}` : ""}`}
+        </span>
+      </div>
+      <button onClick={onRemove} aria-label={`Remove ${name}`}>
+        ×
+      </button>
+    </div>
+  );
+}
+
 function Message({ msg }) {
   const isUser = msg.role === "user";
+  const images = msg.attachments?.filter((a) => a.kind === "image") || [];
+  const files = msg.attachments?.filter((a) => a.kind !== "image") || [];
   return (
     <div className={`msg ${isUser ? "user" : "bot"}`}>
       <div className="bubble">
+        {images.length > 0 && (
+          <div className="msg-images">
+            {images.map((a) => (
+              <img key={a.id} src={a.previewUrl} alt={a.name} title={a.name} />
+            ))}
+          </div>
+        )}
+        {files.length > 0 && (
+          <div className="msg-files">
+            {files.map((a) => (
+              <span key={a.id} className="msg-file">
+                <FileIcon /> {a.name}
+              </span>
+            ))}
+          </div>
+        )}
         {isUser ? (
-          <p>{msg.text}</p>
+          msg.text && <p>{msg.text}</p>
         ) : msg.text ? (
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
         ) : msg.pending ? (

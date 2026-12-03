@@ -8,11 +8,74 @@ const http = require("node:http");
 const { randomUUID } = require("node:crypto");
 
 const CHAT_IDLE_MS = 30 * 60 * 1000;
-const MAX_BODY = 2 * 1024 * 1024;
+const MAX_BODY = 25 * 1024 * 1024; // room for image attachments
+
+// ---- attachments (same rules as server/attachments.mjs in CLI mode) ----------
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const LIMITS = { files: 10, imageBytes: 5 * 1024 * 1024, charsPerFile: 120000, charsTotal: 300000 };
+const bad = (message) => Object.assign(new Error(message), { status: 400 });
+
+function decodeText(buf) {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    return text.includes("\u0000") ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+/** @returns {{ images: {name:string,mimeType:string,data:string}[], files: {name:string,text:string,truncated:boolean}[] }} */
+function normalizeAttachments(list) {
+  if (list == null) return { images: [], files: [] };
+  if (!Array.isArray(list)) throw bad('"attachments" must be an array.');
+  if (list.length > LIMITS.files) throw bad(`Too many attachments (max ${LIMITS.files}).`);
+  const images = [];
+  const files = [];
+  let total = 0;
+  list.forEach((a, i) => {
+    const name = String((a && a.name) || `attachment-${i + 1}`).slice(0, 200);
+    const mimeType = String((a && a.mimeType) || "").toLowerCase();
+    let text;
+    if (a && typeof a.text === "string") {
+      text = a.text;
+    } else if (a && typeof a.data === "string") {
+      const data = a.data.replace(/^data:[^,]*,/, "");
+      const buf = Buffer.from(data, "base64");
+      if (IMAGE_TYPES.has(mimeType)) {
+        if (buf.length > LIMITS.imageBytes) throw bad(`Image "${name}" is larger than ${LIMITS.imageBytes / 1024 / 1024} MB.`);
+        images.push({ name, mimeType, data });
+        return;
+      }
+      if (mimeType.startsWith("image/")) throw bad(`Image "${name}" is ${mimeType}. Use PNG, JPEG, WebP or GIF.`);
+      text = decodeText(buf);
+      if (text == null) throw bad(`"${name}" isn't a supported image or a text file. Send PDF and Word files as extracted text ({ name, text }).`);
+    } else {
+      throw bad(`Attachment "${name}" needs either "text" or base64 "data".`);
+    }
+    let truncated = false;
+    const max = Math.min(LIMITS.charsPerFile, Math.max(0, LIMITS.charsTotal - total));
+    if (text.length > max) {
+      text = text.slice(0, max);
+      truncated = true;
+    }
+    total += text.length;
+    files.push({ name, text, truncated });
+  });
+  return { images, files };
+}
+
+function buildPrompt(message, files, images) {
+  const msg = (message || "").trim() || (images.length || files.length ? "Please look at the attached file(s)." : "");
+  if (!files.length) return msg;
+  const blocks = files.map(
+    (f) => `<attached_file name="${f.name.replace(/"/g, "'")}"${f.truncated ? ' truncated="true"' : ""}>\n${f.text}\n</attached_file>`,
+  );
+  return `The user attached ${files.length === 1 ? "this file" : "these files"}:\n\n${blocks.join("\n\n")}\n\nUser's message:\n${msg}`;
+}
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 /**
- * @typedef {{ role: "user" | "assistant", text: string }} Msg
+ * @typedef {{ role: "user" | "assistant", text: string, images?: {name:string,mimeType:string,data:string}[] }} Msg
  * @typedef {{
  *   status(): Promise<{ models: {id:string,name:string,family?:string}[], consent: "granted"|"denied"|"unknown", problem?: string|null }>,
  *   send(opts: { model?: string, messages: Msg[], signal: AbortSignal, onDelta?: (t: string) => void }): Promise<string>,
@@ -61,15 +124,21 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
     });
 
   /** Builds the message list: optional instructions first (the LM API has no system role). */
-  function buildMessages(system, history, message) {
+  function buildMessages(system, history, text, images = []) {
     const parts = [adapter.defaults().systemPrompt, system].filter(Boolean).join("\n\n");
     const msgs = [];
     if (parts) {
       msgs.push({ role: "user", text: `Instructions for this conversation:\n${parts}` });
       msgs.push({ role: "assistant", text: "Understood." });
     }
-    return msgs.concat(history, [{ role: "user", text: message }]);
+    const last = { role: "user", text };
+    if (images.length) last.images = images;
+    return msgs.concat(history, [last]);
   }
+
+  /** What a past turn looks like in chat memory: documents stay, images become a short note. */
+  const historyText = (text, images) =>
+    images.length ? `${text}\n\n[${images.length} image(s) were attached: ${images.map((i) => i.name).join(", ")}]` : text;
 
   async function readiness() {
     const s = await adapter.status();
@@ -128,18 +197,29 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
       }
 
       if (route === "POST /api/ask") {
-        const { prompt, model, system } = await readBody(req);
-        if (!prompt || typeof prompt !== "string") return json(res, 400, { error: 'Send JSON like { "prompt": "your question" }' });
+        const { prompt, attachments, model, system } = await readBody(req);
+        const hasFiles = Array.isArray(attachments) && attachments.length > 0;
+        if ((!prompt || typeof prompt !== "string") && !hasFiles)
+          return json(res, 400, { error: 'Send JSON like { "prompt": "your question", "attachments": [] }' });
+        const { images, files } = normalizeAttachments(attachments);
         await guardReady();
         const controller = new AbortController();
         res.on("close", () => !res.writableFinished && controller.abort());
-        const answer = await adapter.send({ model, messages: buildMessages(system, [], prompt), signal: controller.signal });
+        const answer = await adapter.send({
+          model,
+          messages: buildMessages(system, [], buildPrompt(prompt, files, images), images),
+          signal: controller.signal,
+        });
         return json(res, 200, { answer });
       }
 
       if (route === "POST /api/chat") {
-        const { message, chatId, model, system } = await readBody(req);
-        if (!message || typeof message !== "string") return json(res, 400, { error: 'Send JSON like { "message": "your question" }' });
+        const { message, attachments, chatId, model, system } = await readBody(req);
+        const hasFiles = Array.isArray(attachments) && attachments.length > 0;
+        if ((!message || typeof message !== "string") && !hasFiles)
+          return json(res, 400, { error: 'Send JSON like { "message": "your question", "attachments": [] }' });
+        const { images, files } = normalizeAttachments(attachments);
+        const prompt = buildPrompt(message, files, images);
 
         res.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
@@ -170,11 +250,11 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
           chat.lastUsed = Date.now();
           const text = await adapter.send({
             model: chat.model,
-            messages: buildMessages(chat.system, chat.history, message),
+            messages: buildMessages(chat.system, chat.history, prompt, images),
             signal: controller.signal,
             onDelta: (t) => send("delta", { text: t }),
           });
-          chat.history.push({ role: "user", text: message }, { role: "assistant", text });
+          chat.history.push({ role: "user", text: historyText(prompt, images) }, { role: "assistant", text });
           send("done", { chatId: id, text });
         } catch (err) {
           if (!controller.signal.aborted) send("error", { message: err.message || String(err) });
@@ -226,4 +306,4 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
   };
 }
 
-module.exports = { createBridgeServer };
+module.exports = { createBridgeServer, normalizeAttachments, buildPrompt };

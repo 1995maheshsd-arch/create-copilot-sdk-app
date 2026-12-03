@@ -116,9 +116,16 @@ const adapter = {
     const models = await copilotModels();
     if (!models.length) throw Object.assign(new Error("VS Code has no Copilot models. Sign in to GitHub Copilot in VS Code."), { status: 503 });
     const chosen = pickModel(models, model || settings().defaultModel);
-    const lmMessages = messages.map((m) =>
-      m.role === "assistant" ? vscode.LanguageModelChatMessage.Assistant(m.text) : vscode.LanguageModelChatMessage.User(m.text),
-    );
+    const lmMessages = messages.map((m) => {
+      if (m.role === "assistant") return vscode.LanguageModelChatMessage.Assistant(m.text);
+      if (!m.images?.length) return vscode.LanguageModelChatMessage.User(m.text);
+      if (!vscode.LanguageModelDataPart?.image)
+        throw Object.assign(new Error("This VS Code version can't send images to Copilot. Update VS Code, or send text only."), { status: 400 });
+      return vscode.LanguageModelChatMessage.User([
+        new vscode.LanguageModelTextPart(m.text),
+        ...m.images.map((img) => vscode.LanguageModelDataPart.image(Buffer.from(img.data, "base64"), img.mimeType)),
+      ]);
+    });
     const cts = new vscode.CancellationTokenSource();
     const onAbort = () => cts.cancel();
     signal?.addEventListener("abort", onAbort);

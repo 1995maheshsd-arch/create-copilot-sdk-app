@@ -3,9 +3,19 @@
 //   import { askCopilot, useCopilotChat } from "./copilot";
 //
 //   const answer = await askCopilot("Summarise this text: ...");     // simplest
+//   const answer = await askCopilot("What's in this?", { files });   // with images / PDF / Word / text files
 //   const { messages, send, stop, reset } = useCopilotChat();        // full chat with streaming
 
 import { useCallback, useRef, useState } from "react";
+import { prepareFile, toApiAttachment } from "./attachments";
+
+export { prepareFile, ACCEPT, formatSize } from "./attachments";
+
+/** Accepts File objects and/or prepared attachments; returns the API's JSON shape. */
+async function toApi({ files = [], attachments = [] } = {}) {
+  const prepared = await Promise.all(Array.from(files).map(prepareFile));
+  return [...attachments, ...prepared].map(toApiAttachment);
+}
 
 const API = "/api";
 
@@ -26,14 +36,16 @@ export async function getModels() {
 /**
  * One question, one answer. No memory between calls.
  * @param {string} prompt
- * @param {{ model?: string, system?: string, signal?: AbortSignal }} [opts]
+ * @param {{ model?: string, system?: string, signal?: AbortSignal,
+ *           files?: File[] | FileList, attachments?: import("./attachments").Attachment[] }} [opts]
+ *   files: images (PNG/JPEG/WebP/GIF), PDF, Word (.docx) or text files, straight from an <input type="file">
  * @returns {Promise<string>}
  */
-export async function askCopilot(prompt, { model, system, signal } = {}) {
+export async function askCopilot(prompt, { model, system, signal, files, attachments } = {}) {
   const r = await fetch(`${API}/ask`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, model, system }),
+    body: JSON.stringify({ prompt, model, system, attachments: await toApi({ files, attachments }) }),
     signal,
   });
   const data = await r.json().catch(() => ({}));
@@ -45,14 +57,15 @@ export async function askCopilot(prompt, { model, system, signal } = {}) {
  * Send a chat message and stream the answer.
  * Pass the returned chatId back in to continue the same conversation.
  * @param {{ message: string, chatId?: string, model?: string, system?: string,
+ *           files?: File[] | FileList, attachments?: import("./attachments").Attachment[],
  *           onDelta?: (text: string) => void, signal?: AbortSignal }} opts
  * @returns {Promise<{ chatId: string, text: string }>}
  */
-export async function streamChat({ message, chatId, model, system, onDelta, signal }) {
+export async function streamChat({ message, chatId, model, system, files, attachments, onDelta, signal }) {
   const r = await fetch(`${API}/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, chatId, model, system }),
+    body: JSON.stringify({ message, chatId, model, system, attachments: await toApi({ files, attachments }) }),
     signal,
   });
   if (!r.ok || !r.body) {
@@ -103,16 +116,18 @@ export async function endChat(chatId) {
  * @param {{ model?: string, system?: string }} [options]
  */
 export function useCopilotChat({ model, system } = {}) {
-  const [messages, setMessages] = useState([]); // { id, role: "user"|"assistant", text, error? }
+  const [messages, setMessages] = useState([]); // { id, role: "user"|"assistant", text, attachments?, error? }
   const [busy, setBusy] = useState(false);
   const chatIdRef = useRef(null);
   const abortRef = useRef(null);
 
+  /** @param {string} text  @param {import("./attachments").Attachment[]} [attachments] prepared with prepareFile() */
   const send = useCallback(
-    async (text) => {
-      const message = text.trim();
-      if (!message || busy) return;
-      const userMsg = { id: crypto.randomUUID(), role: "user", text: message };
+    async (text, attachments = []) => {
+      const message = (text || "").trim();
+      if ((!message && !attachments.length) || busy) return;
+      const shown = attachments.map(({ id, name, kind, size, previewUrl }) => ({ id, name, kind, size, previewUrl }));
+      const userMsg = { id: crypto.randomUUID(), role: "user", text: message, attachments: shown };
       const botId = crypto.randomUUID();
       setMessages((m) => [...m, userMsg, { id: botId, role: "assistant", text: "", pending: true }]);
       setBusy(true);
@@ -124,6 +139,7 @@ export function useCopilotChat({ model, system } = {}) {
       try {
         const result = await streamChat({
           message,
+          attachments,
           chatId: chatIdRef.current,
           model,
           system,

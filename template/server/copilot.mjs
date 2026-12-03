@@ -4,6 +4,7 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { randomUUID } from "node:crypto";
 import { shortError } from "./errors.mjs";
+import { buildPrompt, normalizeAttachments } from "./attachments.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -120,6 +121,7 @@ async function openChat({ chatId, model, system }) {
  * Send one message and stream the answer.
  * @param {object} opts
  * @param {string} opts.message
+ * @param {Array} [opts.attachments] images ({name,mimeType,data}) and documents ({name,text}); see attachments.mjs
  * @param {string} [opts.chatId]  reuse to keep conversation memory
  * @param {string} [opts.model]
  * @param {string} [opts.system]  extra instructions for a new chat
@@ -127,7 +129,9 @@ async function openChat({ chatId, model, system }) {
  * @param {AbortSignal} [opts.signal]
  * @param {boolean} [opts.keep=true] keep the chat open for follow-up messages
  */
-export async function sendMessage({ message, chatId, model, system, onDelta, signal, keep = true }) {
+export async function sendMessage({ message, attachments, chatId, model, system, onDelta, signal, keep = true }) {
+  const { images, files } = normalizeAttachments(attachments); // throws a 400 for bad input, before any Copilot call
+  const prompt = buildPrompt(message, files, images);
   const { id, chat } = await openChat({ chatId, model, system });
   if (chat.busy) {
     const err = new Error("This chat is still answering the previous message.");
@@ -187,7 +191,12 @@ export async function sendMessage({ message, chatId, model, system, onDelta, sig
       offs.push(() => signal.removeEventListener("abort", onAbort));
     });
 
-    await session.send({ prompt: message });
+    await session.send({
+      prompt,
+      ...(images.length
+        ? { attachments: images.map((img) => ({ type: "blob", data: img.data, mimeType: img.mimeType, displayName: img.name })) }
+        : {}),
+    });
     await Promise.race([done, timeout, aborted]);
     return { chatId: id, text: finalText || streamed };
   } finally {
@@ -203,8 +212,8 @@ export async function sendMessage({ message, chatId, model, system, onDelta, sig
 }
 
 /** One-shot question: opens a chat, gets the answer, closes the chat. */
-export async function ask({ prompt, model, system, signal }) {
-  const { text } = await sendMessage({ message: prompt, model, system, signal, keep: false });
+export async function ask({ prompt, attachments, model, system, signal }) {
+  const { text } = await sendMessage({ message: prompt, attachments, model, system, signal, keep: false });
   return text;
 }
 

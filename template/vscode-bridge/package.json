@@ -2,7 +2,7 @@
   "name": "copilot-poc-bridge",
   "displayName": "Copilot POC Bridge",
   "description": "Serves your VS Code Copilot models on a local API (127.0.0.1) for apps made with create-copilot-sdk-app. Uses VS Code's official Language Model API.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "maheshsd",
   "license": "MIT",
   "repository": {

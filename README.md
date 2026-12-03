@@ -19,6 +19,7 @@ Developers who want to try an AI idea quickly (a support bot, a document summari
 ## What you get
 
 - **React chat app** (Vite): streaming answers, model picker, conversation memory.
+- **Images and files in chat:** PNG, JPEG, WebP and GIF images, plus PDF, Word (.docx) and text files. Attach them with a button, by pasting, or by dragging them in.
 - **`askCopilot(prompt)`**: one line to get an answer anywhere in your React code.
 - **`useCopilotChat()`**: a React hook for a full streaming chat.
 - **Local REST API** at `http://localhost:3001/api`, callable from Python, Postman, Angular or anything else on your machine.
@@ -28,6 +29,7 @@ Developers who want to try an AI idea quickly (a support bot, a document summari
 import { askCopilot } from "./copilot";
 
 const summary = await askCopilot(`Summarise this complaint in 2 lines:\n${text}`);
+const fields = await askCopilot("Extract the invoice number and total", { files: input.files }); // images, PDF, Word, text
 ```
 
 ```bash
