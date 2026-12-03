@@ -9,9 +9,9 @@ import { useCallback, useRef, useState } from "react";
 
 const API = "/api";
 
-/** Is the local server up, and who is signed in? */
-export async function getStatus() {
-  const r = await fetch(`${API}/health`);
+/** Is the local server up, who is signed in, and does Copilot accept it? { signedIn, ready, problem, user } */
+export async function getStatus({ refresh = false } = {}) {
+  const r = await fetch(`${API}/health${refresh ? "?refresh" : ""}`);
   return r.json();
 }
 

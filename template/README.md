@@ -129,7 +129,7 @@ Restart the app after you change `.env`.
 
 ```bash
 npm run dev      # same as the start scripts
-npm run check    # am I signed in to Copilot?
+npm run check    # does Copilot accept my sign-in?
 npm run login    # sign in again, or switch GitHub account
 npm run build    # build the React app into dist/
 npm run serve    # serve the built app + API together on http://localhost:3001
@@ -153,6 +153,9 @@ This is a tool for prototypes. A production app needs proper API access that you
 
 **"Not signed in to GitHub Copilot"**
 Run `npm run login` in the project folder, or double-click the start script again.
+
+**"Copilot isn't available yet" or "403: not authorized to use this Copilot feature"**
+You're probably signed in through the GitHub CLI (`gh`). Copilot often rejects that login. Run `npm run login` to sign in to Copilot directly, then start the app again. Also check that **Copilot CLI** shows as *Enabled* at https://github.com/settings/copilot. `npm run check` tells you whether Copilot accepts your sign-in.
 
 **Token sign-in.** If your company blocks the browser sign-in, use a token instead. Create a **fine-grained** personal access token on your personal account with the **Copilot Requests** permission, then put it in `.env` as `COPILOT_GITHUB_TOKEN=github_pat_...`. Classic tokens (`ghp_...`) are not supported.
 

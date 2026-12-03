@@ -3,6 +3,7 @@
 
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { randomUUID } from "node:crypto";
+import { shortError } from "./errors.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -209,16 +210,53 @@ export async function ask({ prompt, model, system, signal }) {
 
 /** Turn SDK / auth errors into something a developer can act on. */
 export function explainError(err) {
-  const msg = String(err?.message || err || "Unknown error");
-  const lower = msg.toLowerCase();
-  if (err?.type === "authentication" || lower.includes("authentication") || lower.includes("not authenticated") || lower.includes("no authentication")) {
-    return { status: 401, message: "Not signed in to GitHub Copilot. Stop the app and run the start script again, or run: npm run login" };
+  const detail = shortError(err);
+  const lower = String(err?.message || err || "").toLowerCase();
+  const fixSignIn =
+    "Stop the app (Ctrl+C), run  npm run login  (a GitHub CLI 'gh' login is not enough), then start it again.";
+
+  if (lower.includes("not authorized to use this copilot feature") || /"status"\s*:\s*403/.test(lower)) {
+    return {
+      status: 403,
+      message: `GitHub Copilot refused the request (${detail}). ${fixSignIn} Also check that 'Copilot CLI' is enabled at github.com/settings/copilot.`,
+    };
+  }
+  if (
+    err?.type === "authentication" ||
+    lower.includes("not signed in") ||
+    lower.includes("not authenticated") ||
+    lower.includes("no authentication") ||
+    /"status"\s*:\s*401/.test(lower)
+  ) {
+    return { status: 401, message: `Copilot didn't accept your sign-in (${detail}). ${fixSignIn}` };
   }
   if (err?.type === "authorization" || err?.type === "policy") {
-    return { status: 403, message: `Copilot refused the request: ${msg}. Your account or organization may not allow this model or the Copilot CLI/SDK.` };
+    return {
+      status: 403,
+      message: `Copilot refused the request (${detail}). Your account or organization may not allow this model or Copilot CLI.`,
+    };
   }
   if (err?.type === "quota" || err?.type === "rate_limit") {
-    return { status: 429, message: `Copilot limit reached: ${msg}` };
+    return { status: 429, message: `Copilot limit reached: ${detail}` };
   }
-  return { status: err?.status || 500, message: msg };
+  return { status: err?.status || 500, message: detail };
+}
+
+// ---- Is Copilot actually usable? (cached so /api/health stays fast) -----------
+
+let readiness = { at: 0, value: null };
+
+/** Makes one cheap real call to Copilot (list models) to prove the sign-in works. */
+export async function copilotReadiness({ force = false } = {}) {
+  const fresh = Date.now() - readiness.at < (readiness.value?.ready ? 5 * 60_000 : 15_000);
+  if (!force && fresh && readiness.value) return readiness.value;
+  let value;
+  try {
+    const models = await listModels();
+    value = { ready: true, problem: null, models: models.length };
+  } catch (err) {
+    value = { ready: false, problem: explainError(err).message, models: 0 };
+  }
+  readiness = { at: Date.now(), value };
+  return value;
 }

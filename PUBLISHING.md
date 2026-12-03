@@ -8,8 +8,10 @@ This guide is just for you, the maintainer. It isn't part of the npm package.
 cd create-copilot-sdk-app
 npm pack           # creates create-copilot-sdk-app-1.0.0.tgz
 cd ..
-npx --package ./create-copilot-sdk-app/create-copilot-sdk-app-1.0.0.tgz create-copilot-sdk-app test-poc
+npx --yes --package "$PWD/create-copilot-sdk-app/create-copilot-sdk-app-1.0.0.tgz" create-copilot-sdk-app test-poc
 ```
+
+Use the full path (`$PWD/...`): if your home folder has its own `node_modules`, npm resolves `./` from there instead.
 
 That should create `test-poc`, install it, sign you in to Copilot and open the chat. Ask it something to confirm it answers end to end. Then delete `test-poc` and the `.tgz`.
 

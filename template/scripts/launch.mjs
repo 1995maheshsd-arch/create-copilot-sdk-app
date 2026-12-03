@@ -50,35 +50,48 @@ step(1, "Checking Node.js");
 
 // ---- 2. Copilot sign-in ------------------------------------------------------
 step(2, "Checking GitHub Copilot sign-in");
-const { checkAuth } = await import("./check-auth.mjs");
+const { checkCopilot } = await import("./check-auth.mjs");
 
-async function signedIn() {
+async function check() {
   try {
-    return await checkAuth();
+    return await checkCopilot();
   } catch (err) {
     fail(`Could not start the Copilot runtime: ${err?.message || err}\n  Try deleting node_modules and running the start script again.`);
   }
 }
 
-let auth = await signedIn();
-if (!auth.isAuthenticated) {
-  console.log(c.yellow("  You're not signed in yet. Starting GitHub sign-in..."));
+let state = await check();
+if (!state.ready) {
+  const who = state.auth.login ? ` as ${state.auth.login}` : "";
+  if (!state.auth.isAuthenticated) {
+    console.log(c.yellow("  You're not signed in yet. Starting GitHub sign-in..."));
+  } else if (state.auth.authType === "gh-cli") {
+    // The runtime falls back to the GitHub CLI's token, which Copilot often rejects.
+    console.log(c.yellow(`  Found your GitHub CLI (gh) login${who}, but Copilot didn't accept it (${state.error}).`));
+    console.log(c.yellow("  Signing in to Copilot directly instead..."));
+  } else {
+    console.log(c.yellow(`  Signed in${who}, but Copilot refused the request (${state.error}). Signing in again...`));
+  }
   console.log(c.dim("  A code will appear below and your browser will open github.com/login/device."));
   console.log(c.dim("  Paste the code there, approve, then come back to this window.\n"));
   const code = await run(isWin ? "npx.cmd" : "npx", ["-y", "@github/copilot@latest", "login"]);
   if (code !== 0) console.log(c.yellow(`  Sign-in exited with code ${code}.`));
-  auth = await signedIn();
+  state = await check();
 }
-if (!auth.isAuthenticated) {
+if (!state.ready) {
+  const who = state.auth.login ? ` (${state.auth.login})` : "";
   fail(
-    "Still not signed in to GitHub Copilot.\n" +
-      "  Options:\n" +
-      "   • Run  npm run login  and finish the browser step\n" +
-      "   • Or put a fine-grained token (github_pat_..., 'Copilot Requests' permission) in .env as COPILOT_GITHUB_TOKEN\n" +
-      "   • Make sure your GitHub account has Copilot (the free plan works)",
+    (state.auth.isAuthenticated
+      ? `Your GitHub account${who} is signed in, but Copilot refused it: ${state.error}\n`
+      : "Still not signed in to GitHub Copilot.\n") +
+      "  Check:\n" +
+      "   • https://github.com/settings/copilot shows a Copilot plan (Free works) and 'Copilot CLI' is Enabled\n" +
+      "   • Copilot seat from your employer? Your admin must allow Copilot CLI\n" +
+      "   • GH_TOKEN / GITHUB_TOKEN / COPILOT_GITHUB_TOKEN set in your shell or .env are used first. Remove any that aren't for Copilot\n" +
+      "   • Then run  npm run login  and start again",
   );
 }
-console.log(c.green(`  ✔ Signed in${auth.login ? ` as ${auth.login}` : ""}`));
+console.log(c.green(`  ✔ Copilot is ready${state.auth.login ? ` (signed in as ${state.auth.login})` : ""}`));
 
 // ---- 3. API server -----------------------------------------------------------
 step(3, `Starting the Copilot API on http://localhost:${API_PORT}/api`);

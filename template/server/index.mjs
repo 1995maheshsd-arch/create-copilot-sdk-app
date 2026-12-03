@@ -5,7 +5,16 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ask, closeChat, explainError, getAuthStatus, listModels, sendMessage, stopClient } from "./copilot.mjs";
+import {
+  ask,
+  closeChat,
+  copilotReadiness,
+  explainError,
+  getAuthStatus,
+  listModels,
+  sendMessage,
+  stopClient,
+} from "./copilot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (fs.existsSync(path.join(ROOT, ".env"))) process.loadEnvFile(path.join(ROOT, ".env"));
@@ -31,19 +40,25 @@ app.use((req, res, next) => {
 
 // ---- Status ------------------------------------------------------------------
 
-app.get("/api/health", async (_req, res) => {
+// signedIn = a GitHub login was found; ready = Copilot actually accepted it.
+app.get("/api/health", async (req, res) => {
   try {
     const auth = await getAuthStatus();
+    const signedIn = Boolean(auth.isAuthenticated);
+    const check = signedIn
+      ? await copilotReadiness({ force: req.query.refresh !== undefined })
+      : { ready: false, problem: "Not signed in to GitHub Copilot. Stop the app (Ctrl+C), run  npm run login, then start it again." };
     res.json({
       ok: true,
-      signedIn: Boolean(auth.isAuthenticated),
+      signedIn,
+      ready: check.ready,
+      problem: check.problem,
       user: auth.login || null,
       authType: auth.authType || null,
-      message: auth.statusMessage || null,
       defaultModel: process.env.DEFAULT_MODEL || null,
     });
   } catch (err) {
-    res.status(500).json({ ok: false, signedIn: false, message: explainError(err).message });
+    res.status(500).json({ ok: false, signedIn: false, ready: false, problem: explainError(err).message });
   }
 });
 

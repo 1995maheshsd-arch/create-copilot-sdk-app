@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { getModels, getStatus, useCopilotChat } from "./copilot";
@@ -14,18 +14,31 @@ export default function App() {
   const [models, setModels] = useState([]);
   const [model, setModel] = useState("");
   const [input, setInput] = useState("");
+  const [checking, setChecking] = useState(false);
   const { messages, busy, send, stop, reset } = useCopilotChat({ model: model || undefined });
+  const ready = Boolean(status?.ready);
   const listRef = useRef(null);
   const inputRef = useRef(null);
 
-  useEffect(() => {
-    getStatus()
+  const refreshStatus = useCallback((refresh = false) => {
+    setChecking(true);
+    getStatus({ refresh })
       .then((s) => {
         setStatus(s);
-        if (s.signedIn) return getModels().then(setModels);
+        if (s.ready) getModels().then(setModels).catch(() => setModels([]));
       })
-      .catch(() => setStatus({ ok: false, signedIn: false, message: "Can't reach the local API server." }));
+      .catch(() =>
+        setStatus({
+          ok: false,
+          signedIn: false,
+          ready: false,
+          problem: "Can't reach the local API server. Is the Terminal window that started this app still running?",
+        }),
+      )
+      .finally(() => setChecking(false));
   }, []);
+
+  useEffect(() => refreshStatus(), [refreshStatus]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
@@ -73,10 +86,15 @@ export default function App() {
         </div>
       </header>
 
-      {status && !status.signedIn && (
+      {status && !status.ready && (
         <div className="banner">
-          <strong>Not connected to Copilot.</strong> {status.message || ""} Close this app, run{" "}
-          <code>npm run login</code> in the project folder (or double-click the start script again), then reload.
+          <div>
+            <strong>{status.signedIn ? "Copilot isn't available yet." : "Not connected to Copilot."}</strong>{" "}
+            {status.problem}
+          </div>
+          <button className="ghost" onClick={() => refreshStatus(true)} disabled={checking}>
+            {checking ? "Checking..." : "Check again"}
+          </button>
         </div>
       )}
 
@@ -87,7 +105,7 @@ export default function App() {
             <p>This chat runs on your own GitHub Copilot account, locally. Use it as the starting point for your POC.</p>
             <div className="examples">
               {EXAMPLES.map((ex) => (
-                <button key={ex} onClick={() => submit(ex)} disabled={!status?.signedIn}>
+                <button key={ex} onClick={() => submit(ex)} disabled={!ready}>
                   {ex}
                 </button>
               ))}
@@ -108,9 +126,9 @@ export default function App() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={status?.signedIn ? "Message Copilot  (Enter to send, Shift+Enter for a new line)" : "Waiting for Copilot sign-in..."}
+          placeholder={ready ? "Message Copilot  (Enter to send, Shift+Enter for a new line)" : "Waiting for Copilot..."}
           rows={1}
-          disabled={!status?.signedIn}
+          disabled={!ready}
           autoFocus
         />
         {busy ? (
@@ -118,7 +136,7 @@ export default function App() {
             Stop
           </button>
         ) : (
-          <button className="primary" onClick={() => submit()} disabled={!input.trim() || !status?.signedIn}>
+          <button className="primary" onClick={() => submit()} disabled={!input.trim() || !ready}>
             Send
           </button>
         )}
@@ -130,6 +148,7 @@ export default function App() {
 function StatusPill({ status }) {
   if (!status) return <span className="pill">Connecting...</span>;
   if (!status.signedIn) return <span className="pill bad">Not signed in</span>;
+  if (!status.ready) return <span className="pill bad">Copilot unavailable</span>;
   return (
     <span className="pill good" title={status.authType ? `Auth: ${status.authType}` : undefined}>
       {status.user ? `@${status.user}` : "Signed in"}
