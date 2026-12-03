@@ -1,5 +1,7 @@
 # create-copilot-sdk-app
 
+[![npm](https://img.shields.io/npm/v/create-copilot-sdk-app)](https://www.npmjs.com/package/create-copilot-sdk-app) [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/maheshsd)
+
 **Build an AI proof-of-concept in 2 minutes, with the GitHub Copilot you already have.**
 
 No OpenAI key, no Azure setup, no server. One command gives you a working React chat app and a local API, both running on your own Copilot subscription through GitHub's official [Copilot SDK](https://www.npmjs.com/package/@microsoft/copilot-sdk).
@@ -89,6 +91,14 @@ CLI mode signs in with GitHub's device login (`copilot login`). You can also use
 ## For prototypes only
 
 This is for POCs and demos on your own machine. A production app needs proper API access that your company has approved.
+
+---
+
+## Support
+
+This project is free and open source. If it saved you time, you can say thanks with a coffee:
+
+<a href="https://buymeacoffee.com/maheshsd"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="45"></a>
 
 ---
 
