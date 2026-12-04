@@ -85,6 +85,7 @@ OPENAI_API_KEY=copilot
 - Supported: `GET /v1/models` and `POST /v1/chat/completions`, including `stream: true`, system messages, chat history and base64 images.
 - Model names: use any id from `/v1/models`. An OpenAI name Copilot doesn't have (like `gpt-4o-mini`) falls back to your default model, so existing apps work unchanged.
 - Not supported: embeddings, function/tool calling, JSON mode, audio and image generation.
+- Full runnable example: [examples/openai-app](examples/openai-app).
 - Works in both CLI mode and VS Code mode. The server listens on your machine only (127.0.0.1), so it can't be used from other computers.
 
 ## Works even when Copilot CLI is turned off
