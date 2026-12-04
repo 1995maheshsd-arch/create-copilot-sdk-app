@@ -2,7 +2,7 @@
   "name": "copilot-poc-bridge",
   "displayName": "Copilot POC Bridge",
   "description": "Serves your VS Code Copilot models on a local API (127.0.0.1) for apps made with create-copilot-sdk-app. Uses VS Code's official Language Model API.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publisher": "maheshsd",
   "license": "MIT",
   "repository": {
@@ -70,6 +70,18 @@
           "type": "string",
           "default": "",
           "description": "Instructions added to every conversation. SYSTEM_PROMPT in .env takes priority."
+        },
+        "copilotPocBridge.rateLimitPerMinute": {
+          "type": "number",
+          "default": 20,
+          "minimum": 0,
+          "description": "Copilot requests allowed per minute through the local API (0 = no limit). Keeps scripts from flooding your Copilot account. RATE_LIMIT_PER_MINUTE in .env takes priority."
+        },
+        "copilotPocBridge.rateLimitConcurrent": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0,
+          "description": "Requests answered at the same time; extra ones wait in line (0 = no limit). RATE_LIMIT_CONCURRENT in .env takes priority."
         }
       }
     }

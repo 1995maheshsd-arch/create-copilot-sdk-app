@@ -4,7 +4,7 @@
 #   auto   = Copilot CLI if your account allows it, otherwise offer VS Code mode (default)
 #   cli    = always Copilot CLI (official Copilot SDK)
 #   vscode = Copilot from VS Code via the Copilot POC Bridge extension
-#            (use this when your company has turned off Copilot CLI)
+#            (for when Copilot CLI isn't available to you but Copilot in VS Code is)
 COPILOT_MODE=auto
 
 # Port for the local Copilot API server (your React app calls it through /api)
@@ -21,6 +21,13 @@ DEFAULT_MODEL=
 # Extra instructions added to every conversation, e.g.
 # SYSTEM_PROMPT=You are a helpful assistant for our insurance claims POC. Answer briefly.
 SYSTEM_PROMPT=
+
+# Rate limits for the local API, so a script or batch job can't flood your Copilot
+# account (GitHub can warn or temporarily suspend accounts that look like bulk automation).
+# Over the per-minute limit, callers get HTTP 429 with Retry-After; OpenAI clients retry on their own.
+# 0 turns a limit off. Raise them only if you know your usage is fine.
+RATE_LIMIT_PER_MINUTE=20
+RATE_LIMIT_CONCURRENT=2
 
 # Optional: sign in with a token instead of the browser login.
 # Must be a FINE-GRAINED personal access token (starts with github_pat_)

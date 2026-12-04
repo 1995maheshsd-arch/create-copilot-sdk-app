@@ -19,12 +19,20 @@ import {
 
 const require = createRequire(import.meta.url);
 const { handleOpenAI, transcriptPrompt } = require("../vscode-bridge/openai-compat.js");
+const { createRateLimiter, withRateLimit } = require("../vscode-bridge/rate-limit.js");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (fs.existsSync(path.join(ROOT, ".env"))) process.loadEnvFile(path.join(ROOT, ".env"));
 
 const PORT = Number(process.env.API_PORT || 3001);
 const HOST = process.env.API_HOST || "127.0.0.1";
+
+// Keeps requests at a human pace so a script can't flood your Copilot account (see vscode-bridge/rate-limit.js).
+const limiter = createRateLimiter({
+  perMinute: process.env.RATE_LIMIT_PER_MINUTE,
+  concurrent: process.env.RATE_LIMIT_CONCURRENT,
+  log: (m) => console.warn(`[api] ${m}`),
+});
 
 const app = express();
 app.use(express.json({ limit: "25mb" })); // room for image attachments
@@ -85,19 +93,21 @@ app.post("/api/ask", async (req, res) => {
   if ((!prompt || typeof prompt !== "string") && !hasFiles)
     return res.status(400).json({ error: "Send JSON like { \"prompt\": \"your question\", \"attachments\": [] }" });
 
-  const controller = new AbortController();
-  res.on("close", () => {
-    if (!res.writableFinished) controller.abort();
-  });
+  await withRateLimit(limiter, req, res, async () => {
+    const controller = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) controller.abort();
+    });
 
-  try {
-    const answer = await ask({ prompt, attachments, model, system, signal: controller.signal });
-    res.json({ answer });
-  } catch (err) {
-    if (err.aborted) return;
-    const e = explainError(err);
-    res.status(e.status).json({ error: e.message });
-  }
+    try {
+      const answer = await ask({ prompt, attachments, model, system, signal: controller.signal });
+      res.json({ answer });
+    } catch (err) {
+      if (err.aborted) return;
+      const e = explainError(err);
+      res.status(e.status).json({ error: e.message });
+    }
+  });
 });
 
 // ---- Chat with memory + streaming (Server-Sent Events) -----------------------
@@ -110,6 +120,10 @@ app.post("/api/chat", async (req, res) => {
   if ((!message || typeof message !== "string") && !hasFiles)
     return res.status(400).json({ error: "Send JSON like { \"message\": \"your question\", \"attachments\": [] }" });
 
+  await withRateLimit(limiter, req, res, () => streamChat(req, res, { message, attachments, chatId, model, system }));
+});
+
+async function streamChat(req, res, { message, attachments, chatId, model, system }) {
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
     "Cache-Control": "no-cache, no-transform",
@@ -142,7 +156,7 @@ app.post("/api/chat", async (req, res) => {
     clearInterval(ping);
     res.end();
   }
-});
+}
 
 app.delete("/api/chat/:chatId", async (req, res) => {
   res.json({ closed: await closeChat(req.params.chatId) });
@@ -169,13 +183,16 @@ const openaiBackend = {
 };
 
 app.use("/v1", async (req, res, next) => {
-  const handled = await handleOpenAI({
-    method: req.method,
-    pathname: req.baseUrl + req.path,
-    readBody: async () => req.body || {},
-    res,
-    backend: openaiBackend,
-  });
+  const run = () =>
+    handleOpenAI({
+      method: req.method,
+      pathname: req.baseUrl + req.path,
+      readBody: async () => req.body || {},
+      res,
+      backend: openaiBackend,
+    });
+  const asksCopilot = req.method === "POST" && req.path.replace(/\/+$/, "") === "/chat/completions";
+  const handled = asksCopilot ? (await withRateLimit(limiter, req, res, run, { openai: true }), true) : await run();
   if (!handled) next();
 });
 
@@ -201,6 +218,10 @@ if (fs.existsSync(path.join(DIST, "index.html"))) {
 const server = app.listen(PORT, HOST, () => {
   console.log(`[api] Copilot API ready on http://localhost:${PORT}/api`);
   console.log(`[api] OpenAI-compatible: base_url http://localhost:${PORT}/v1  (any API key)`);
+  const { perMinute, concurrent } = limiter.limits;
+  console.log(
+    `[api] Rate limit: ${perMinute ? `${perMinute} requests/minute` : "off"}, ${concurrent ? `${concurrent} at a time` : "no concurrency cap"}  (RATE_LIMIT_* in .env)`,
+  );
 });
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {

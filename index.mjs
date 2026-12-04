@@ -207,8 +207,8 @@ ${bold("Build your POC in:")}
   client/src/copilot.js   ${dim("askCopilot() and useCopilotChat()")}
   server/                 ${dim("the local API on http://localhost:3001/api")}
 
-${yellow("Copilot CLI turned off at work?")} It offers VS Code mode, which uses Copilot from VS Code.
-Or start it directly with: ${pm === "npm" ? "npm run vscode" : `${pm} vscode`}
+${yellow("No Copilot CLI on your account?")} It can use Copilot from VS Code instead, where your company allows it.
+Start that mode with: ${pm === "npm" ? "npm run vscode" : `${pm} vscode`}
 `);
 
   if (opts.start) {
