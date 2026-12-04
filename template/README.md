@@ -153,9 +153,15 @@ Copy `.env.example` to `.env` and edit it:
 | `UI_PORT` | `5173` | Port for the React app |
 | `DEFAULT_MODEL` | Copilot's default | Model used when none is picked |
 | `SYSTEM_PROMPT` | empty | Instructions added to every conversation |
+| `RATE_LIMIT_PER_MINUTE` | `20` | Copilot requests allowed per minute (0 = off) |
+| `RATE_LIMIT_CONCURRENT` | `2` | Requests answered at once; extra ones wait in line (0 = off) |
 | `COPILOT_GITHUB_TOKEN` | empty | Sign in with a token instead of the browser (see below) |
 
 Restart the app after you change `.env`.
+
+### Why there's a rate limit
+
+GitHub's abuse detection watches for bulk automated use of Copilot, and accounts that trip it can get a warning or a temporary Copilot suspension. The local API therefore keeps requests at a human pace by default. Over the per-minute limit, callers get HTTP `429` with a `Retry-After` header (OpenAI clients wait and retry on their own). The defaults are conservative guesses, not numbers published by GitHub. This is a prototyping tool: don't point batch jobs or production traffic at it.
 
 ---
 
@@ -199,7 +205,7 @@ To choose a mode yourself, run `npm run vscode` or `npm run cli`, or set `COPILO
 
 - **Personal Copilot plan (Free, Pro, Pro+):** works out of the box in CLI mode.
 - **Copilot Business or Enterprise (seat from your employer):** your admins decide what's allowed.
-  - **Copilot CLI turned off?** Use VS Code mode. It follows your company's Copilot-in-VS-Code settings: the same models, quota and policies.
+  - **No Copilot CLI on your seat?** VS Code mode is an option where your company allows Copilot in VS Code for this kind of use. It follows your company's Copilot-in-VS-Code settings: the same models, quota and policies. If you're not sure, ask your admin first.
   - Some companies only allow approved VS Code extensions. If the bridge can't be installed, ask your admin.
 - **Company AI policy:** check what data you're allowed to send to Copilot before you paste customer data, source code or secrets into a POC.
 
@@ -224,11 +230,11 @@ Something else is using port 3001, maybe CLI mode running in another window. Clo
 **"Copilot isn't available yet" or "403: not authorized to use this Copilot feature"**
 In CLI mode, this usually means one of two things:
 - **You're signed in through the GitHub CLI (`gh`).** Copilot often rejects that login. Run `npm run login`, then start again.
-- **Your company has turned off Copilot CLI.** Use VS Code mode instead: `npm run vscode`.
+- **Copilot CLI isn't enabled for your account.** For a company seat, that's your admins' choice. If Copilot in VS Code is allowed for this kind of use, try VS Code mode: `npm run vscode`.
 
 `npm run check` tells you whether Copilot CLI accepts your sign-in.
 
-**Token sign-in.** If your company blocks the browser sign-in, use a token instead. Create a **fine-grained** personal access token on your personal account with the **Copilot Requests** permission, then put it in `.env` as `COPILOT_GITHUB_TOKEN=github_pat_...`. Classic tokens (`ghp_...`) are not supported.
+**Token sign-in.** If the browser sign-in doesn't work for you, you can use a token instead. Create a **fine-grained** personal access token on your personal account with the **Copilot Requests** permission, then put it in `.env` as `COPILOT_GITHUB_TOKEN=github_pat_...`. Classic tokens (`ghp_...`) are not supported.
 
 **Login conflicts with an existing token.** If `GH_TOKEN` or `GITHUB_TOKEN` is already set on your machine for another tool, Copilot uses that token first. Remove it or replace it if sign-in keeps failing.
 

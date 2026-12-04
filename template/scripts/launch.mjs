@@ -146,7 +146,7 @@ async function cliFlow() {
   else if (viaGh) note(`Copilot CLI found your GitHub CLI (gh) login${who}, but Copilot didn't accept it (${state.error}).`);
   else {
     note(`Copilot CLI is signed in${who}, but Copilot refused it (${state.error}).`);
-    note("That usually means your company has turned off Copilot CLI.");
+    note("That usually means Copilot CLI isn't enabled for this account. For a company seat, that's your admins' setting.");
   }
 
   // A fresh Copilot CLI sign-in usually fixes "not signed in" and "gh login rejected".
@@ -157,7 +157,7 @@ async function cliFlow() {
     const choice = await ask(
       "\n  How do you want to connect?\n" +
         `    ${c.bold("1")}) Sign in to Copilot CLI  ${c.dim("(personal accounts; needs Copilot CLI allowed)")}\n` +
-        `    ${c.bold("2")}) Use VS Code mode        ${c.dim("(uses Copilot from VS Code; works when Copilot CLI is off)")}\n` +
+        `    ${c.bold("2")}) Use VS Code mode        ${c.dim("(uses Copilot from VS Code, if your company allows it)")}\n` +
         `  Choose 1 or 2 ${c.dim(`[${suggestLogin ? "1" : "2"}]`)}: `,
     );
     doLogin = choice ? choice.trim() === "1" : suggestLogin;
@@ -180,7 +180,7 @@ function failCli(state) {
       ? `Your GitHub account${who} is signed in, but Copilot CLI refused it: ${state.error}\n`
       : "Still not signed in to GitHub Copilot CLI.\n") +
       "  Options:\n" +
-      "   • Copilot seat from your employer with Copilot CLI turned off? Use VS Code mode:  npm run dev -- --vscode\n" +
+      "   • Company Copilot seat without Copilot CLI? If Copilot in VS Code is allowed for this, try VS Code mode:  npm run dev -- --vscode\n" +
       "   • Check https://github.com/settings/copilot: a Copilot plan (Free works) and 'Copilot CLI' Enabled\n" +
       "   • GH_TOKEN / GITHUB_TOKEN / COPILOT_GITHUB_TOKEN set in your shell or .env are used first. Remove any that aren't for Copilot\n" +
       "   • Then run  npm run login  and start again",

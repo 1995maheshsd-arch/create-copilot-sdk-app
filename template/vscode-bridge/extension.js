@@ -48,6 +48,10 @@ function settings() {
     systemPrompt: env.SYSTEM_PROMPT || cfg.get("systemPrompt") || "",
     defaultModel: env.DEFAULT_MODEL || cfg.get("defaultModel") || "",
     autoStart: cfg.get("autoStart") || "pocProjects",
+    rateLimit: {
+      perMinute: env.RATE_LIMIT_PER_MINUTE ?? cfg.get("rateLimitPerMinute"),
+      concurrent: env.RATE_LIMIT_CONCURRENT ?? cfg.get("rateLimitConcurrent"),
+    },
   };
 }
 
@@ -151,9 +155,9 @@ const adapter = {
 
 async function startBridge() {
   if (bridge) await stopBridge();
-  const { port } = settings();
+  const { port, rateLimit } = settings();
   bridgePort = port;
-  bridge = createBridgeServer({ port, adapter, log });
+  bridge = createBridgeServer({ port, adapter, log, rateLimit });
   try {
     await bridge.start();
     bridgeState = "running";

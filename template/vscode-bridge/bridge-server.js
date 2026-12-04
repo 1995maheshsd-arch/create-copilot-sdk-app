@@ -7,6 +7,7 @@
 const http = require("node:http");
 const { randomUUID } = require("node:crypto");
 const { handleOpenAI } = require("./openai-compat.js");
+const { createRateLimiter, withRateLimit } = require("./rate-limit.js");
 
 const CHAT_IDLE_MS = 30 * 60 * 1000;
 const MAX_BODY = 25 * 1024 * 1024; // room for image attachments
@@ -85,11 +86,14 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
  */
 
 /**
- * @param {{ port: number, host?: string, adapter: Adapter, log?: (m: string) => void }} opts
+ * @param {{ port: number, host?: string, adapter: Adapter, log?: (m: string) => void,
+ *           rateLimit?: { perMinute?: number|string, concurrent?: number|string } }} opts
  */
-function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} }) {
+function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {}, rateLimit = {} }) {
   /** @type {Map<string, { history: Msg[], model?: string, system?: string, busy: boolean, lastUsed: number }>} */
   const chats = new Map();
+  // Keeps requests at a human pace so a script can't flood your Copilot account (see rate-limit.js).
+  const limiter = createRateLimiter({ ...rateLimit, log });
 
   const sweeper = setInterval(() => {
     const now = Date.now();
@@ -177,19 +181,23 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
 
     try {
       if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) {
-        await handleOpenAI({
-          method: req.method,
-          pathname: url.pathname,
-          readBody: () => readBody(req),
-          res,
-          backend: {
-            models: async () => (await adapter.status()).models,
-            complete: async ({ model, system, history, text, images, signal, onDelta }) => {
-              await guardReady();
-              return adapter.send({ model, messages: buildMessages(system, history, text, images), signal, onDelta });
+        const run = () =>
+          handleOpenAI({
+            method: req.method,
+            pathname: url.pathname,
+            readBody: () => readBody(req),
+            res,
+            backend: {
+              models: async () => (await adapter.status()).models,
+              complete: async ({ model, system, history, text, images, signal, onDelta }) => {
+                await guardReady();
+                return adapter.send({ model, messages: buildMessages(system, history, text, images), signal, onDelta });
+              },
             },
-          },
-        });
+          });
+        const asksCopilot = req.method === "POST" && url.pathname.replace(/\/+$/, "") === "/v1/chat/completions";
+        if (asksCopilot) await withRateLimit(limiter, req, res, run, { openai: true });
+        else await run();
         return;
       }
 
@@ -221,14 +229,16 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
           return json(res, 400, { error: 'Send JSON like { "prompt": "your question", "attachments": [] }' });
         const { images, files } = normalizeAttachments(attachments);
         await guardReady();
-        const controller = new AbortController();
-        res.on("close", () => !res.writableFinished && controller.abort());
-        const answer = await adapter.send({
-          model,
-          messages: buildMessages(system, [], buildPrompt(prompt, files, images), images),
-          signal: controller.signal,
+        return withRateLimit(limiter, req, res, async () => {
+          const controller = new AbortController();
+          res.on("close", () => !res.writableFinished && controller.abort());
+          const answer = await adapter.send({
+            model,
+            messages: buildMessages(system, [], buildPrompt(prompt, files, images), images),
+            signal: controller.signal,
+          });
+          json(res, 200, { answer });
         });
-        return json(res, 200, { answer });
       }
 
       if (route === "POST /api/chat") {
@@ -238,51 +248,7 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
           return json(res, 400, { error: 'Send JSON like { "message": "your question", "attachments": [] }' });
         const { images, files } = normalizeAttachments(attachments);
         const prompt = buildPrompt(message, files, images);
-
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-          Connection: "keep-alive",
-          "X-Accel-Buffering": "no",
-        });
-        const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        const ping = setInterval(() => res.write(": ping\n\n"), 15000);
-        const controller = new AbortController();
-        res.on("close", () => !res.writableFinished && controller.abort());
-
-        let id = chatId;
-        let chat = id && chats.get(id);
-        if (chat && model && model !== chat.model) chat = undefined; // model changed: fresh chat
-        if (!chat) {
-          id = id || randomUUID();
-          chat = { history: [], model, system, busy: false, lastUsed: Date.now() };
-          chats.set(id, chat);
-        }
-
-        let started = false;
-        try {
-          if (chat.busy) throw Object.assign(new Error("This chat is still answering the previous message."), { status: 409 });
-          await guardReady();
-          chat.busy = true;
-          started = true;
-          chat.lastUsed = Date.now();
-          const text = await adapter.send({
-            model: chat.model,
-            messages: buildMessages(chat.system, chat.history, prompt, images),
-            signal: controller.signal,
-            onDelta: (t) => send("delta", { text: t }),
-          });
-          chat.history.push({ role: "user", text: historyText(prompt, images) }, { role: "assistant", text });
-          send("done", { chatId: id, text });
-        } catch (err) {
-          if (!controller.signal.aborted) send("error", { message: err.message || String(err) });
-        } finally {
-          if (started) chat.busy = false;
-          chat.lastUsed = Date.now();
-          clearInterval(ping);
-          res.end();
-        }
-        return;
+        return withRateLimit(limiter, req, res, () => streamChat(res, { chatId, model, system, prompt, images }));
       }
 
       const del = req.method === "DELETE" && url.pathname.match(/^\/api\/chat\/([^/]+)$/);
@@ -297,6 +263,53 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
       return json(res, err?.status || 500, { error: err?.message || String(err) });
     }
   });
+
+  /** POST /api/chat: streams one answer as Server-Sent Events and keeps the chat's memory. */
+  async function streamChat(res, { chatId, model, system, prompt, images }) {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const ping = setInterval(() => res.write(": ping\n\n"), 15000);
+    const controller = new AbortController();
+    res.on("close", () => !res.writableFinished && controller.abort());
+
+    let id = chatId;
+    let chat = id && chats.get(id);
+    if (chat && model && model !== chat.model) chat = undefined; // model changed: fresh chat
+    if (!chat) {
+      id = id || randomUUID();
+      chat = { history: [], model, system, busy: false, lastUsed: Date.now() };
+      chats.set(id, chat);
+    }
+
+    let started = false;
+    try {
+      if (chat.busy) throw Object.assign(new Error("This chat is still answering the previous message."), { status: 409 });
+      await guardReady();
+      chat.busy = true;
+      started = true;
+      chat.lastUsed = Date.now();
+      const text = await adapter.send({
+        model: chat.model,
+        messages: buildMessages(chat.system, chat.history, prompt, images),
+        signal: controller.signal,
+        onDelta: (t) => send("delta", { text: t }),
+      });
+      chat.history.push({ role: "user", text: historyText(prompt, images) }, { role: "assistant", text });
+      send("done", { chatId: id, text });
+    } catch (err) {
+      if (!controller.signal.aborted) send("error", { message: err.message || String(err) });
+    } finally {
+      if (started) chat.busy = false;
+      chat.lastUsed = Date.now();
+      clearInterval(ping);
+      res.end();
+    }
+  }
 
   return {
     server,
