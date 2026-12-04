@@ -56,6 +56,37 @@ npx create-copilot-sdk-app my-poc                         # same thing with npx
 
 When you use `npm create`, put options after `--`.
 
+## Use it from your other apps (OpenAI-compatible)
+
+Once the starter is running, it also speaks the OpenAI API. Any app on your machine that already uses OpenAI can switch to your Copilot by changing two settings and no code:
+
+| Setting | Value |
+|---|---|
+| Base URL | `http://localhost:3001/v1` |
+| API key | anything, e.g. `copilot` (it's ignored) |
+
+```js
+// Node (openai package)
+const client = new OpenAI({ baseURL: "http://localhost:3001/v1", apiKey: "copilot" });
+const r = await client.chat.completions.create({ model: "gpt-4o", messages: [{ role: "user", content: "Hi" }] });
+```
+
+```python
+# Python (openai package)
+client = OpenAI(base_url="http://localhost:3001/v1", api_key="copilot")
+```
+
+```bash
+# .env style used by many apps and frameworks (LangChain, LlamaIndex, Vercel AI SDK...)
+OPENAI_BASE_URL=http://localhost:3001/v1
+OPENAI_API_KEY=copilot
+```
+
+- Supported: `GET /v1/models` and `POST /v1/chat/completions`, including `stream: true`, system messages, chat history and base64 images.
+- Model names: use any id from `/v1/models`. An OpenAI name Copilot doesn't have (like `gpt-4o-mini`) falls back to your default model, so existing apps work unchanged.
+- Not supported: embeddings, function/tool calling, JSON mode, audio and image generation.
+- Works in both CLI mode and VS Code mode. The server listens on your machine only (127.0.0.1), so it can't be used from other computers.
+
 ## Works even when Copilot CLI is turned off
 
 It reaches Copilot in one of two ways and picks for you:

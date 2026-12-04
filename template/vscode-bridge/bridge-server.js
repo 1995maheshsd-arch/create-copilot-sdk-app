@@ -6,6 +6,7 @@
 
 const http = require("node:http");
 const { randomUUID } = require("node:crypto");
+const { handleOpenAI } = require("./openai-compat.js");
 
 const CHAT_IDLE_MS = 30 * 60 * 1000;
 const MAX_BODY = 25 * 1024 * 1024; // room for image attachments
@@ -163,7 +164,7 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
     if (origin && LOCAL_ORIGIN.test(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
       res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
     }
     if (req.method === "OPTIONS") {
@@ -175,6 +176,23 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {} 
     const route = `${req.method} ${url.pathname}`;
 
     try {
+      if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) {
+        await handleOpenAI({
+          method: req.method,
+          pathname: url.pathname,
+          readBody: () => readBody(req),
+          res,
+          backend: {
+            models: async () => (await adapter.status()).models,
+            complete: async ({ model, system, history, text, images, signal, onDelta }) => {
+              await guardReady();
+              return adapter.send({ model, messages: buildMessages(system, history, text, images), signal, onDelta });
+            },
+          },
+        });
+        return;
+      }
+
       if (route === "GET /api/health") {
         const r = await readiness();
         const d = adapter.defaults();

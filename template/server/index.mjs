@@ -3,6 +3,7 @@
 
 import express from "express";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -15,6 +16,9 @@ import {
   sendMessage,
   stopClient,
 } from "./copilot.mjs";
+
+const require = createRequire(import.meta.url);
+const { handleOpenAI, transcriptPrompt } = require("../vscode-bridge/openai-compat.js");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (fs.existsSync(path.join(ROOT, ".env"))) process.loadEnvFile(path.join(ROOT, ".env"));
@@ -31,7 +35,7 @@ app.use((req, res, next) => {
   if (origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
   }
   if (req.method === "OPTIONS") return res.sendStatus(204);
@@ -144,6 +148,37 @@ app.delete("/api/chat/:chatId", async (req, res) => {
   res.json({ closed: await closeChat(req.params.chatId) });
 });
 
+// ---- OpenAI-compatible API: point any OpenAI client at http://localhost:3001/v1 ----
+// Any API key works (it's ignored). Supports GET /v1/models and POST /v1/chat/completions.
+
+const openaiBackend = {
+  models: () => listModels(),
+  explain: explainError,
+  complete: async ({ model, system, history, text, images, signal, onDelta }) => {
+    const { text: answer } = await sendMessage({
+      message: transcriptPrompt(history, text),
+      attachments: images,
+      model,
+      system,
+      signal,
+      onDelta,
+      keep: false,
+    });
+    return answer;
+  },
+};
+
+app.use("/v1", async (req, res, next) => {
+  const handled = await handleOpenAI({
+    method: req.method,
+    pathname: req.baseUrl + req.path,
+    readBody: async () => req.body || {},
+    res,
+    backend: openaiBackend,
+  });
+  if (!handled) next();
+});
+
 app.use("/api", (_req, res) => res.status(404).json({ error: "Unknown API route" }));
 
 // Readable JSON errors for oversized or malformed request bodies.
@@ -158,13 +193,14 @@ app.use((err, _req, res, next) => {
 const DIST = path.join(ROOT, "dist");
 if (fs.existsSync(path.join(DIST, "index.html"))) {
   app.use(express.static(DIST));
-  app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile(path.join(DIST, "index.html")));
+  app.get(/^(?!\/(api|v1)\/).*/, (_req, res) => res.sendFile(path.join(DIST, "index.html")));
 }
 
 // ---- Start -------------------------------------------------------------------
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`[api] Copilot API ready on http://localhost:${PORT}/api`);
+  console.log(`[api] OpenAI-compatible: base_url http://localhost:${PORT}/v1  (any API key)`);
 });
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
