@@ -2,11 +2,6 @@
   "name": "openai-app-example",
   "private": true,
   "type": "module",
-  "scripts": {
-    "start": "node index.mjs",
-    "tools": "node tools.mjs"
-  },
-  "dependencies": {
-    "openai": "^6.0.0"
-  }
+  "scripts": { "start": "node index.mjs" },
+  "dependencies": { "openai": "^6.0.0" }
 }

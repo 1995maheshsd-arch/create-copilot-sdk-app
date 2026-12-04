@@ -90,10 +90,9 @@ OPENAI_BASE_URL=http://localhost:3001/v1
 OPENAI_API_KEY=copilot
 ```
 
-- Supported: `GET /v1/models` and `POST /v1/chat/completions`, including `stream: true`, system messages, chat history, base64 images and **tool calling** (`tools`, `tool_choice`).
-- Tool calling works the OpenAI way: Copilot asks for a tool, your app runs it and sends the result back. Tools always run in your app, never in this server. Agent frameworks (LangChain agents, the Vercel AI SDK's tools, the OpenAI SDK's `runTools`) work as-is. Each tool round trip is a separate request, so long agent loops hit the rate limit sooner.
+- Supported: `GET /v1/models` and `POST /v1/chat/completions`, including `stream: true`, system messages, chat history and base64 images.
 - Model names: use any id from `/v1/models`. An OpenAI name Copilot doesn't have (like `gpt-4o-mini`) falls back to your default model, so existing apps work unchanged.
-- Not supported: embeddings, JSON mode / structured outputs, audio and image generation.
+- Not supported: embeddings, function/tool calling, JSON mode, audio and image generation.
 - Full runnable example: [examples/openai-app](examples/openai-app).
 - Works in both CLI mode and VS Code mode. The server listens on your machine only (127.0.0.1), so it can't be used from other computers.
 - It's for trying ideas, not for batch jobs: requests are rate-limited (see below).

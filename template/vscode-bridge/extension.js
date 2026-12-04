@@ -116,82 +116,26 @@ const adapter = {
     };
   },
 
-  async send({ model, messages, signal, onDelta, tools, toolChoice }) {
+  async send({ model, messages, signal, onDelta }) {
     const models = await copilotModels();
     if (!models.length) throw Object.assign(new Error("VS Code has no Copilot models. Sign in to GitHub Copilot in VS Code."), { status: 503 });
     const chosen = pickModel(models, model || settings().defaultModel);
-    const useTools = Array.isArray(tools) && tools.length > 0;
-    if (useTools && !vscode.LanguageModelToolCallPart)
-      throw Object.assign(new Error("This VS Code version doesn't support tool calling. Update VS Code."), { status: 400 });
-
-    const lmMessages = [];
-    for (const m of messages) {
-      if (m.role === "tool") {
-        // Tool results go back as a user message; consecutive results share one message.
-        const part = new vscode.LanguageModelToolResultPart(m.toolCallId, [new vscode.LanguageModelTextPart(m.text || "")]);
-        const prev = lmMessages[lmMessages.length - 1];
-        if (prev?._toolResults) prev.content.push(part);
-        else {
-          const msg = vscode.LanguageModelChatMessage.User([part]);
-          msg._toolResults = true;
-          lmMessages.push(msg);
-        }
-        continue;
-      }
-      if (m.role === "assistant") {
-        if (!m.toolCalls?.length) {
-          lmMessages.push(vscode.LanguageModelChatMessage.Assistant(m.text));
-          continue;
-        }
-        const parts = m.text ? [new vscode.LanguageModelTextPart(m.text)] : [];
-        for (const c of m.toolCalls) {
-          let input = {};
-          try {
-            input = JSON.parse(c.arguments || "{}");
-          } catch {}
-          parts.push(new vscode.LanguageModelToolCallPart(c.id, c.name, input));
-        }
-        lmMessages.push(vscode.LanguageModelChatMessage.Assistant(parts));
-        continue;
-      }
-      if (!m.images?.length) {
-        lmMessages.push(vscode.LanguageModelChatMessage.User(m.text));
-        continue;
-      }
+    const lmMessages = messages.map((m) => {
+      if (m.role === "assistant") return vscode.LanguageModelChatMessage.Assistant(m.text);
+      if (!m.images?.length) return vscode.LanguageModelChatMessage.User(m.text);
       if (!vscode.LanguageModelDataPart?.image)
         throw Object.assign(new Error("This VS Code version can't send images to Copilot. Update VS Code, or send text only."), { status: 400 });
-      lmMessages.push(
-        vscode.LanguageModelChatMessage.User([
-          new vscode.LanguageModelTextPart(m.text),
-          ...m.images.map((img) => vscode.LanguageModelDataPart.image(Buffer.from(img.data, "base64"), img.mimeType)),
-        ]),
-      );
-    }
-
-    const options = { justification: JUSTIFICATION };
-    if (useTools) {
-      const wanted = toolChoice?.name ? tools.filter((t) => t.name === toolChoice.name) : tools;
-      options.tools = wanted.map((t) => ({ name: t.name, description: t.description || t.name, inputSchema: t.parameters }));
-      if (toolChoice === "required" || toolChoice?.name) options.toolMode = vscode.LanguageModelChatToolMode.Required;
-    }
+      return vscode.LanguageModelChatMessage.User([
+        new vscode.LanguageModelTextPart(m.text),
+        ...m.images.map((img) => vscode.LanguageModelDataPart.image(Buffer.from(img.data, "base64"), img.mimeType)),
+      ]);
+    });
     const cts = new vscode.CancellationTokenSource();
     const onAbort = () => cts.cancel();
     signal?.addEventListener("abort", onAbort);
     try {
-      const response = await chosen.sendRequest(lmMessages, options, cts.token);
+      const response = await chosen.sendRequest(lmMessages, { justification: JUSTIFICATION }, cts.token);
       let text = "";
-      const toolCalls = [];
-      if (useTools) {
-        for await (const part of response.stream) {
-          if (part instanceof vscode.LanguageModelTextPart) {
-            text += part.value;
-            onDelta?.(part.value);
-          } else if (part instanceof vscode.LanguageModelToolCallPart) {
-            toolCalls.push({ id: part.callId, name: part.name, arguments: part.input });
-          }
-        }
-        return { text, toolCalls };
-      }
       for await (const part of response.text) {
         text += part;
         onDelta?.(part);
