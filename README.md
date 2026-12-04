@@ -12,9 +12,7 @@ npm create copilot-sdk-app@latest my-poc
 
 It creates the project, installs everything, signs you in to Copilot if needed and opens the chat in your browser.
 
-<!-- Demo: record a 20–30 second clip (see the launch kit), save it as docs/demo.gif, then remove these comment markers:
-![From one command to a working AI chat app](docs/demo.gif)
--->
+![One command to a working AI prototype](docs/demo.gif)
 
 ---
 
