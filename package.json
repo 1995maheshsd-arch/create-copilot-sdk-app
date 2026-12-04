@@ -1,6 +1,6 @@
 {
   "name": "create-copilot-sdk-app",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "One command to start a local AI prototype (React chat app, REST API and OpenAI-compatible endpoint) on your own GitHub Copilot subscription, using GitHub's official Copilot SDK. No API key needed.",
   "type": "module",
   "bin": {

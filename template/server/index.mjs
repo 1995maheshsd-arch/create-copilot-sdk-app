@@ -18,7 +18,7 @@ import {
 } from "./copilot.mjs";
 
 const require = createRequire(import.meta.url);
-const { handleOpenAI, transcriptPrompt } = require("../vscode-bridge/openai-compat.js");
+const { handleOpenAI, transcriptPrompt, toolInstructions } = require("../vscode-bridge/openai-compat.js");
 const { createRateLimiter, withRateLimit } = require("../vscode-bridge/rate-limit.js");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -168,17 +168,19 @@ app.delete("/api/chat/:chatId", async (req, res) => {
 const openaiBackend = {
   models: () => listModels(),
   explain: explainError,
-  complete: async ({ model, system, history, text, images, signal, onDelta }) => {
-    const { text: answer } = await sendMessage({
-      message: transcriptPrompt(history, text),
-      attachments: images,
+  complete: async ({ model, system, messages, tools, toolChoice, signal, onDelta }) => {
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    const out = await sendMessage({
+      message: transcriptPrompt(messages),
+      attachments: lastUser?.images,
       model,
-      system,
+      system: [system, toolInstructions(tools, toolChoice)].filter(Boolean).join("\n\n"),
       signal,
       onDelta,
       keep: false,
+      tools,
     });
-    return answer;
+    return { text: out.text, toolCalls: out.toolCalls };
   },
 };
 

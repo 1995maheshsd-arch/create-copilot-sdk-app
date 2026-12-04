@@ -189,9 +189,13 @@ function createBridgeServer({ port, host = "127.0.0.1", adapter, log = () => {},
             res,
             backend: {
               models: async () => (await adapter.status()).models,
-              complete: async ({ model, system, history, text, images, signal, onDelta }) => {
+              complete: async ({ model, system, messages, tools, toolChoice, signal, onDelta }) => {
                 await guardReady();
-                return adapter.send({ model, messages: buildMessages(system, history, text, images), signal, onDelta });
+                const parts = [adapter.defaults().systemPrompt, system].filter(Boolean).join("\n\n");
+                const prefix = parts
+                  ? [{ role: "user", text: `Instructions for this conversation:\n${parts}` }, { role: "assistant", text: "Understood." }]
+                  : [];
+                return adapter.send({ model, messages: prefix.concat(messages), tools, toolChoice, signal, onDelta });
               },
             },
           });

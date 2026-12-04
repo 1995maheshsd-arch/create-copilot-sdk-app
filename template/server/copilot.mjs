@@ -62,7 +62,28 @@ export async function listModels() {
     }));
 }
 
-function sessionConfig({ model, system }) {
+/**
+ * Caller-supplied tools (OpenAI "tools"): Copilot may call them, but they never run here.
+ * The first call(s) are captured and handed back to the caller, OpenAI-style.
+ */
+function captureTools(tools, onCall) {
+  const calls = [];
+  const definitions = tools.map((t) => ({
+    name: t.name,
+    description: t.description || t.name,
+    parameters: t.parameters || { type: "object", properties: {} },
+    skipPermission: true,
+    overridesBuiltInTool: true,
+    handler: (args, invocation) => {
+      calls.push({ id: invocation?.toolCallId, name: t.name, arguments: args ?? {} });
+      onCall();
+      return "The caller will run this tool and reply with the result. Stop here.";
+    },
+  }));
+  return { calls, definitions };
+}
+
+function sessionConfig({ model, system, toolDefs }) {
   const extra = [process.env.SYSTEM_PROMPT, system].filter(Boolean).join("\n\n");
   const chosenModel = model || process.env.DEFAULT_MODEL || undefined;
   return {
@@ -71,12 +92,18 @@ function sessionConfig({ model, system }) {
     workingDirectory: WORKSPACE,
     events: { streaming: true },
     // Plain question-and-answer only: no shell, no file edits, no web fetches.
-    tools: { availableTools: [] },
+    // Only tools the caller declared through /v1 (they run in the caller's app, not here).
+    tools: toolDefs?.length
+      ? { availableTools: toolDefs.map((t) => t.name), definitions: toolDefs }
+      : { availableTools: [] },
     permissions: {
-      onRequest: () => ({
-        kind: "reject",
-        feedback: "Tools are turned off in this POC server. Answer from your own knowledge.",
-      }),
+      onRequest: (request) =>
+        request?.kind === "custom-tool" && toolDefs?.some((t) => t.name === request.toolName)
+          ? { kind: "approve-once" }
+          : {
+              kind: "reject",
+              feedback: "Tools are turned off in this POC server. Answer from your own knowledge.",
+            },
     },
     state: { enableCrossSessionStore: false },
     git: { enableHostGitOperations: false },
@@ -104,13 +131,13 @@ export async function closeChat(id) {
   return true;
 }
 
-async function openChat({ chatId, model, system }) {
+async function openChat({ chatId, model, system, toolDefs }) {
   const existing = chatId && chats.get(chatId);
   if (existing && (!model || model === existing.model)) return { id: chatId, chat: existing };
   if (existing) await closeChat(chatId); // model changed: start fresh
 
   const c = await getClient();
-  const session = await c.createSession(sessionConfig({ model, system }));
+  const session = await c.createSession(sessionConfig({ model, system, toolDefs }));
   const id = chatId || randomUUID();
   const chat = { session, model, busy: false, lastUsed: Date.now() };
   chats.set(id, chat);
@@ -128,11 +155,22 @@ async function openChat({ chatId, model, system }) {
  * @param {(text: string) => void} [opts.onDelta]
  * @param {AbortSignal} [opts.signal]
  * @param {boolean} [opts.keep=true] keep the chat open for follow-up messages
+ * @param {{name:string, description?:string, parameters?:object}[]} [opts.tools] caller-run tools (OpenAI style, one-shot only)
  */
-export async function sendMessage({ message, attachments, chatId, model, system, onDelta, signal, keep = true }) {
+export async function sendMessage({ message, attachments, chatId, model, system, onDelta, signal, keep = true, tools }) {
   const { images, files } = normalizeAttachments(attachments); // throws a 400 for bad input, before any Copilot call
   const prompt = buildPrompt(message, files, images);
-  const { id, chat } = await openChat({ chatId, model, system });
+  let toolCalled;
+  const toolHit = new Promise((resolve) => (toolCalled = resolve));
+  let timer;
+  const captured = tools?.length
+    ? captureTools(tools, () => {
+        // Give parallel calls a moment to arrive, then stop the turn and hand them back.
+        if (!timer) timer = setTimeout(() => toolCalled(), 300);
+      })
+    : null;
+  if (captured && keep) throw Object.assign(new Error("Tools only work for one-shot requests."), { status: 400 });
+  const { id, chat } = await openChat({ chatId, model, system, toolDefs: captured?.definitions });
   if (chat.busy) {
     const err = new Error("This chat is still answering the previous message.");
     err.status = 409;
@@ -197,9 +235,14 @@ export async function sendMessage({ message, attachments, chatId, model, system,
         ? { attachments: images.map((img) => ({ type: "blob", data: img.data, mimeType: img.mimeType, displayName: img.name })) }
         : {}),
     });
-    await Promise.race([done, timeout, aborted]);
-    return { chatId: id, text: finalText || streamed };
+    const winner = await Promise.race([done, timeout, aborted, toolHit.then(() => "tools")]);
+    if (winner === "tools") {
+      await session.abort().catch(() => {});
+      return { chatId: id, text: streamed || finalText, toolCalls: captured.calls };
+    }
+    return { chatId: id, text: finalText || streamed, ...(captured?.calls.length ? { toolCalls: captured.calls } : {}) };
   } finally {
+    clearTimeout(timer);
     for (const off of offs) {
       try {
         off();

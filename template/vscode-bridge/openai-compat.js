@@ -36,45 +36,93 @@ function partsOf(content, images) {
 }
 
 /**
- * Turns an OpenAI chat request into: instructions, earlier turns, the last user message and its images.
- * @returns {{ system: string, history: {role:"user"|"assistant", text:string}[], text: string, images: object[] }}
+ * Turns an OpenAI chat request into instructions, an ordered message list and tool declarations.
+ * Message shapes:
+ *   { role: "user", text, images? }
+ *   { role: "assistant", text, toolCalls?: [{ id, name, arguments }] }   arguments is a JSON string
+ *   { role: "tool", toolCallId, name?, text }
+ * @returns {{ system: string, messages: object[], tools: {name:string, description:string, parameters:object}[], toolChoice: string|{name:string} }}
  */
 function parseChatRequest(body) {
-  const messages = body?.messages;
-  if (!Array.isArray(messages) || messages.length === 0)
+  const input = body?.messages;
+  if (!Array.isArray(input) || input.length === 0)
     throw bad('Send JSON like { "model": "gpt-4o", "messages": [{ "role": "user", "content": "Hi" }] }');
 
-  const system = [];
-  const history = [];
-  let lastUser = -1;
-  messages.forEach((m, i) => m?.role === "user" && (lastUser = i));
-  if (lastUser === -1) throw bad("The messages list needs at least one message with role \"user\".");
+  // Tool declarations: { type: "function", function: { name, description, parameters } } (legacy "functions" too).
+  let tools = [];
+  if (Array.isArray(body.tools)) {
+    for (const t of body.tools) {
+      if (t?.type && t.type !== "function") throw bad(`Tool type "${t.type}" isn't supported. Only "function" tools work here.`);
+      const f = t?.function || {};
+      if (!f.name || !/^[a-zA-Z0-9_-]{1,64}$/.test(f.name)) throw bad("Every tool needs a function.name made of letters, digits, _ or - (max 64).");
+      tools.push({ name: f.name, description: String(f.description || ""), parameters: f.parameters || { type: "object", properties: {} } });
+    }
+  } else if (Array.isArray(body.functions)) {
+    tools = body.functions.map((f) => ({ name: f.name, description: String(f.description || ""), parameters: f.parameters || { type: "object", properties: {} } }));
+  }
+  let toolChoice = body.tool_choice ?? body.function_call ?? "auto";
+  if (toolChoice && typeof toolChoice === "object") {
+    const name = toolChoice.function?.name || toolChoice.name;
+    if (!tools.some((t) => t.name === name)) throw bad(`tool_choice names "${name}", which isn't in "tools".`);
+    toolChoice = { name };
+  }
+  if (toolChoice === "none") tools = [];
 
-  let text = "";
-  const images = [];
-  messages.forEach((m, i) => {
+  const system = [];
+  const messages = [];
+  let lastUser = -1;
+  input.forEach((m, i) => m?.role === "user" && (lastUser = i));
+
+  input.forEach((m, i) => {
     const role = m?.role;
     if (role === "system" || role === "developer") return system.push(partsOf(m.content));
-    if (i === lastUser) return (text = partsOf(m.content, images));
-    if (role === "user") return history.push({ role: "user", text: partsOf(m.content) });
+    if (role === "user") {
+      const images = i === lastUser ? [] : null;
+      const text = partsOf(m.content, images);
+      return messages.push(images?.length ? { role: "user", text, images } : { role: "user", text });
+    }
     if (role === "assistant") {
-      const t = partsOf(m.content);
-      if (t) history.push({ role: "assistant", text: t });
+      const text = partsOf(m.content);
+      const calls = (m.tool_calls || []).map((c) => ({
+        id: String(c.id || `call_${randomUUID().slice(0, 8)}`),
+        name: String(c.function?.name || ""),
+        arguments: typeof c.function?.arguments === "string" ? c.function.arguments : JSON.stringify(c.function?.arguments ?? {}),
+      }));
+      if (m.function_call) calls.push({ id: `call_${randomUUID().slice(0, 8)}`, name: m.function_call.name, arguments: m.function_call.arguments || "{}" });
+      if (text || calls.length) messages.push(calls.length ? { role: "assistant", text, toolCalls: calls } : { role: "assistant", text });
       return;
     }
-    if (role === "tool" || role === "function") history.push({ role: "user", text: `[Tool result]\n${partsOf(m.content)}` });
+    if (role === "tool") return messages.push({ role: "tool", toolCallId: String(m.tool_call_id || ""), text: partsOf(m.content) });
+    if (role === "function") return messages.push({ role: "tool", toolCallId: "", name: m.name, text: partsOf(m.content) });
   });
-  // Anything after the last user message (rare) is kept as context.
-  if (lastUser < messages.length - 1 && !text) text = "Continue.";
-  if (!text && !images.length) throw bad("The last user message is empty.");
-  return { system: system.filter(Boolean).join("\n\n"), history, text, images };
+
+  if (!messages.some((m) => m.role === "user")) throw bad('The messages list needs at least one message with role "user".');
+  const last = messages[messages.length - 1];
+  if (last.role === "user" && !last.text && !last.images?.length) throw bad("The last user message is empty.");
+  return { system: system.filter(Boolean).join("\n\n"), messages, tools, toolChoice };
 }
 
-/** Earlier turns folded into one prompt, for backends that can't take a message list. */
-function transcriptPrompt(history, text) {
-  if (!history.length) return text;
-  const past = history.map((h) => `${h.role === "user" ? "User" : "Assistant"}: ${h.text}`).join("\n\n");
-  return `Conversation so far:\n\n${past}\n\nUser: ${text}\n\nReply to the last user message.`;
+/** The whole conversation folded into one prompt, for backends that take a single message. */
+function transcriptPrompt(messages) {
+  const names = new Map();
+  for (const m of messages) for (const c of m.toolCalls || []) names.set(c.id, c.name);
+  if (messages.length === 1 && messages[0].role === "user") return messages[0].text;
+  const lines = messages.map((m) => {
+    if (m.role === "user") return `User: ${m.text}`;
+    if (m.role === "tool") return `Result of tool ${m.name || names.get(m.toolCallId) || ""} (call ${m.toolCallId}):\n${m.text}`;
+    const calls = (m.toolCalls || []).map((c) => `[Called tool ${c.name} with ${c.arguments}] (call ${c.id})`).join("\n");
+    return `Assistant: ${[m.text, calls].filter(Boolean).join("\n")}`;
+  });
+  const lastRole = messages[messages.length - 1].role;
+  const ask = lastRole === "tool" ? "Use the tool results above to continue." : "Reply to the last user message.";
+  return `Conversation so far:\n\n${lines.join("\n\n")}\n\n${ask}`;
+}
+
+/** Instructions for the model about the caller's tools (used by backends without native tool calling). */
+function toolInstructions(tools, toolChoice) {
+  if (!tools.length) return "";
+  const must = toolChoice === "required" ? " You must call at least one tool." : toolChoice?.name ? ` You must call the tool "${toolChoice.name}".` : "";
+  return `The caller has given you tools. When a tool would help, call it instead of guessing.${must} Only call the tools listed for this conversation.`;
 }
 
 function errorBody(err) {
@@ -94,8 +142,9 @@ const estimateTokens = (s) => Math.ceil(String(s || "").length / 4);
  * @param {() => Promise<object>} o.readBody   resolves the parsed JSON body
  * @param {import("node:http").ServerResponse} o.res
  * @param {{ models: () => Promise<{id:string}[]>,
- *           complete: (a: { model?: string, system: string, history: object[], text: string, images: object[],
- *                           signal: AbortSignal, onDelta?: (t: string) => void }) => Promise<string>,
+ *           complete: (a: { model?: string, system: string, messages: object[], tools: object[], toolChoice: any,
+ *                           signal: AbortSignal, onDelta?: (t: string) => void })
+ *                     => Promise<string | { text: string, toolCalls?: {id?:string, name:string, arguments:any}[] }>,
  *           explain?: (err: any) => { status: number, message: string } }} o.backend
  */
 async function handleOpenAI({ method, pathname, readBody, res, backend }) {
@@ -147,6 +196,20 @@ async function handleOpenAI({ method, pathname, readBody, res, backend }) {
       const controller = new AbortController();
       res.on("close", () => !res.writableFinished && controller.abort());
 
+      const run = async (onDelta) => {
+        const out = await backend.complete({ ...req, model, signal: controller.signal, onDelta });
+        const text = typeof out === "string" ? out : out?.text || "";
+        const allowed = new Set(req.tools.map((t) => t.name));
+        const toolCalls = (typeof out === "object" && out?.toolCalls ? out.toolCalls : [])
+          .filter((c) => allowed.has(c.name))
+          .map((c) => ({
+            id: c.id || `call_${randomUUID().replace(/-/g, "").slice(0, 24)}`,
+            type: "function",
+            function: { name: c.name, arguments: typeof c.arguments === "string" ? c.arguments : JSON.stringify(c.arguments ?? {}) },
+          }));
+        return { text, toolCalls };
+      };
+
       if (body.stream) {
         res.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
@@ -161,17 +224,15 @@ async function handleOpenAI({ method, pathname, readBody, res, backend }) {
         chunk({ role: "assistant", content: "" });
         try {
           let streamed = false;
-          const text = await backend.complete({
-            ...req,
-            model,
-            signal: controller.signal,
-            onDelta: (t) => {
-              streamed = true;
-              chunk({ content: t });
-            },
+          const { text, toolCalls } = await run((t) => {
+            streamed = true;
+            chunk({ content: t });
           });
           if (!streamed && text) chunk({ content: text });
-          chunk({}, "stop");
+          if (toolCalls.length) {
+            toolCalls.forEach((c, index) => chunk({ tool_calls: [{ index, ...c }] }));
+            chunk({}, "tool_calls");
+          } else chunk({}, "stop");
           res.write("data: [DONE]\n\n");
           res.end();
         } catch (err) {
@@ -182,15 +243,24 @@ async function handleOpenAI({ method, pathname, readBody, res, backend }) {
       }
 
       try {
-        const text = await backend.complete({ ...req, model, signal: controller.signal });
-        const prompt_tokens = estimateTokens(req.system + req.text + req.history.map((h) => h.text).join(""));
+        const { text, toolCalls } = await run();
+        const prompt_tokens = estimateTokens(req.system + req.messages.map((m) => m.text).join(""));
         const completion_tokens = estimateTokens(text);
         send(200, {
           id,
           object: "chat.completion",
           created,
           model: shownModel,
-          choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop", logprobs: null }],
+          choices: [
+            {
+              index: 0,
+              message: toolCalls.length
+                ? { role: "assistant", content: text || null, tool_calls: toolCalls }
+                : { role: "assistant", content: text },
+              finish_reason: toolCalls.length ? "tool_calls" : "stop",
+              logprobs: null,
+            },
+          ],
           usage: { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens },
         });
       } catch (err) {
@@ -213,4 +283,4 @@ async function handleOpenAI({ method, pathname, readBody, res, backend }) {
   }
 }
 
-module.exports = { handleOpenAI, parseChatRequest, transcriptPrompt };
+module.exports = { handleOpenAI, parseChatRequest, transcriptPrompt, toolInstructions };

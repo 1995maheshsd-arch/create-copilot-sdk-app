@@ -9,3 +9,11 @@ npx create-copilot-sdk-app my-app
 npm install
 npm start "What is a closure in JavaScript?"
 ```
+
+## Tool calling
+
+```bash
+npm run tools
+```
+
+Copilot decides to call `get_weather`, the OpenAI SDK runs it in this app, and Copilot answers using the result.
